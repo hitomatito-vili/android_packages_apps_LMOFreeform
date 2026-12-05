@@ -158,7 +158,14 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 " isShowingSideline=$isShowingSideline isShowingSidebar=$isShowingSidebar")
 
         if (showSideline) {
-            updateSidelinePosition()
+            if (!isShowingSideline) {
+                showView()
+            } else {
+                updateSidelinePosition()
+                if (!isShowingSidebar) {
+                    restoreSidelineVisualState(scheduleAutoHide = true)
+                }
+            }
         }
         if (isShowingSidebar) {
             sidebarView?.updateSidebarPosition()
@@ -187,15 +194,25 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             }
             SLIDER_TRANSPARENCY -> {
                 if (isShowingSideline) {
-                    val transparency = sharedPrefs.getFloat(SLIDER_TRANSPARENCY, 1.0f)
-                    sideLineView.alpha = if (isSidelineAutoHidden) 0f else transparency
+                    // Keep handle visible while customizing; restore configured alpha.
+                    restoreSidelineVisualState(scheduleAutoHide = !isShowingSidebar)
                 }
             }
-            SLIDER_LENGTH, SIDELINE_POSITION_X -> {
+            SLIDER_LENGTH, SIDELINE_POSITION_X, SIDELINE_POSITION_Y_PORTRAIT, SIDELINE_POSITION_Y_LANDSCAPE -> {
                 if (isShowingSideline) {
                     layoutParams.height = getSliderLength()
+                    sideLineView.setSystemGestureExclusionRects(
+                        listOf(Rect(0, 0, SIDELINE_WIDTH, getSliderLength()))
+                    )
                     updateSidelinePosition()
-                    updateViewLayout()
+                    if (!isShowingSidebar) {
+                        // Position/size changes should never leave the handle invisible/offscreen.
+                        restoreSidelineVisualState(scheduleAutoHide = true)
+                    } else {
+                        updateViewLayout()
+                    }
+                } else if (showSideline) {
+                    showView()
                 }
             }
             SIDEBAR_COLUMNS, SIDEBAR_ICON_SIZE, SIDEBAR_ICON_PADDING, SIDEBAR_COLUMN_SPACING, SIDEBAR_CORNER_RADIUS, SIDEBAR_BACKGROUND_TRANSPARENCY, SIDEBAR_SHOW_SHADOW -> {
@@ -225,6 +242,11 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     override fun beginMoveSideline() {
         logger.d("beginMoveSideline")
+        handler.removeCallbacks(hideSidelineRunnable)
+        isSidelineAutoHidden = false
+        sideLineView.animate().cancel()
+        sideLineView.alpha = sharedPrefs.getFloat(SLIDER_TRANSPARENCY, 1.0f)
+        sideLineView.translationX = 0f
         layoutParams.apply {
             width = SIDELINE_MOVE_WIDTH
         }
@@ -260,6 +282,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         } else {
             setIntSp(SIDELINE_POSITION_Y_LANDSCAPE, layoutParams.y)
         }
+        restoreSidelineVisualState(scheduleAutoHide = true)
     }
 
     override fun onSingleTapUp() {
@@ -293,11 +316,12 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             override fun onRemove() {
                 logger.d("sidebar view removed")
                 sidebarView = null
+                val wasShowingSidebar = isShowingSidebar
+                isShowingSidebar = false
                 val hideOnGameSpace = sharedPrefs.getBoolean(SIDEBAR_HIDE_ON_GAMESPACE, false)
-                if (isShowingSidebar && showSideline && !(isGameSpaceActive && hideOnGameSpace)) {
+                if (wasShowingSidebar && showSideline && !(isGameSpaceActive && hideOnGameSpace)) {
                     animateShowSideline()
                 }
-                isShowingSidebar = false
             }
         })
 
@@ -306,7 +330,13 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
      */
     @SuppressLint("ClickableViewAccessibility")
     private fun showView() {
-        if (isShowingSideline) return
+        if (isShowingSideline) {
+            // Already attached: ensure stale auto-hide/offscreen state cannot make it "disappear".
+            if (!isShowingSidebar) {
+                restoreSidelineVisualState(scheduleAutoHide = true)
+            }
+            return
+        }
         if (isGameSpaceActive && sharedPrefs.getBoolean(SIDEBAR_HIDE_ON_GAMESPACE, false)) {
             logger.d("showView: GameSpace is active and hide toggle is on, skipping")
             return
@@ -330,6 +360,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         val transparency = sharedPrefs.getFloat(SLIDER_TRANSPARENCY, 1.0f)
         sideLineView.alpha = transparency
+        sideLineView.translationX = 0f
 
         sideLineView.setSystemGestureExclusionRects(
             listOf(Rect(0, 0, SIDELINE_WIDTH, getSliderLength()))
@@ -342,7 +373,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             runCatching {
                 windowManager.addView(sideLineView, layoutParams)
                 viewModel.registerCallbacks()
-                showSidelineForInteraction()
+                restoreSidelineVisualState(scheduleAutoHide = true)
             }.onFailure { e ->
                 logger.e("failed to add sideline view: ", e)
                 isShowingSideline = false
@@ -394,6 +425,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         logger.d("removeView")
         handler.removeCallbacks(hideSidelineRunnable)
         viewModel.unregisterCallbacks()
+        sideLineView.animate().cancel()
 
         if (isShowingSideline) {
             isShowingSideline = false
@@ -407,7 +439,9 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
 
         sidebarView?.removeView() ?: logger.d("sidebarView is null")
+        isShowingSidebar = false
         isSidelineAutoHidden = false
+        sideLineView.translationX = 0f
     }
 
     private fun handleGameSpaceAction(intent: Intent?) {
@@ -446,12 +480,19 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     private fun animateHideSideline() {
         logger.d("animateHideSideline")
-        sideLineView.animate().translationX(sidelinePositionX * 1.0f * SIDELINE_WIDTH).setDuration(300).start()
+        // Sidebar panel is open: move the handle offscreen but keep state recoverable.
+        handler.removeCallbacks(hideSidelineRunnable)
+        isSidelineAutoHidden = false
+        sideLineView.animate().cancel()
+        sideLineView.animate()
+            .translationX(sidelinePositionX * 1.0f * SIDELINE_WIDTH)
+            .setDuration(300)
+            .start()
     }
 
     private fun animateShowSideline() {
         logger.d("animateShowSideline")
-        showSidelineForInteraction()
+        restoreSidelineVisualState(scheduleAutoHide = true)
     }
 
     private fun noteSidelineInteraction() {
@@ -461,26 +502,37 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     private fun showSidelineForInteraction() {
         if (!isShowingSideline || isShowingSidebar) return
+        restoreSidelineVisualState(scheduleAutoHide = true)
+    }
+
+    private fun restoreSidelineVisualState(scheduleAutoHide: Boolean) {
+        if (!isShowingSideline || isShowingSidebar) return
 
         handler.removeCallbacks(hideSidelineRunnable)
         val transparency = sharedPrefs.getFloat(SLIDER_TRANSPARENCY, 1.0f)
         sideLineView.animate().cancel()
-        sideLineView.animate()
-            .translationX(0f)
-            .alpha(transparency)
-            .setDuration(if (isSidelineAutoHidden) 150 else 300)
-            .start()
+        sideLineView.alpha = transparency
+        sideLineView.translationX = 0f
         isSidelineAutoHidden = false
-        handler.postDelayed(hideSidelineRunnable, SIDELINE_AUTO_HIDE_DELAY_MS)
+
+        if (scheduleAutoHide && showSideline) {
+            handler.postDelayed(hideSidelineRunnable, SIDELINE_AUTO_HIDE_DELAY_MS)
+        }
     }
 
     private fun hideSidelineForInactivity() {
         if (!showSideline || !isShowingSideline || isShowingSidebar) return
 
         logger.d("hideSidelineForInactivity")
+        // Dim only; never make it fully invisible or users lose the handle.
         isSidelineAutoHidden = true
+        val inactiveAlpha = (sharedPrefs.getFloat(SLIDER_TRANSPARENCY, 1.0f) * 0.35f).coerceIn(0.18f, 0.45f)
         sideLineView.animate().cancel()
-        sideLineView.animate().alpha(0f).setDuration(300).start()
+        sideLineView.animate()
+            .translationX(0f)
+            .alpha(inactiveAlpha)
+            .setDuration(250)
+            .start()
     }
 
     private fun setIntSp(name: String, value: Int) {
