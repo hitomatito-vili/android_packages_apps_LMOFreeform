@@ -63,6 +63,7 @@ class FreeformWindow(
     var defaultDisplayWidth = context.resources.displayMetrics.widthPixels
     var defaultDisplayHeight = context.resources.displayMetrics.heightPixels
     private val defaultDisplayInfo = DisplayInfo()
+    private val touchScaleMatrix = Matrix()
     private val destroyRunnable = Runnable { destroy("destroyRunnable", true) }
     private val releaseDisplayRunnable = Runnable {
         LMOFreeformServiceHolder.releaseFreeform(this@FreeformWindow)
@@ -238,10 +239,9 @@ class FreeformWindow(
     override fun onTouch(view: View, event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_DOWN) bringToFront()
         val newEvent = MotionEvent.obtain(event)
-        val scaleMatrix = Matrix().apply {
-            setScale(freeformConfig.scale, freeformConfig.scale)
-        }
-        newEvent.transform(scaleMatrix)
+        touchScaleMatrix.reset()
+        touchScaleMatrix.setScale(freeformConfig.scale, freeformConfig.scale)
+        newEvent.transform(touchScaleMatrix)
         newEvent.setSource(InputDevice.SOURCE_TOUCHSCREEN)
         LMOFreeformServiceHolder.touch(newEvent, displayId)
         newEvent.recycle()
@@ -510,7 +510,7 @@ class FreeformWindow(
         freeformRootView.visibility = View.GONE
         minimizedIconContainer.visibility = View.VISIBLE
         minimizedIconContainer.setOnTouchListener(MinimizedIconTouchListener(this))
-        windowParams.flags = windowParams.flags xor WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+        windowParams.flags = windowParams.flags and WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM.inv()
         freeformConfig.isHangUp = true
         toMinimizedIcon()
     }
@@ -519,8 +519,7 @@ class FreeformWindow(
      * Called in system handler
      */
     fun toMinimizedIcon() {
-        val appIcon =
-            runCatching { context.packageManager.getApplicationIcon(appConfig.packageName) }
+        val icon = appIcon ?: runCatching { context.packageManager.getApplicationIcon(appConfig.packageName) }
             .getOrElse { err ->
                 Slog.e(TAG, "failed to load app icon: $err")
                 context.packageManager.defaultActivityIcon
@@ -534,7 +533,7 @@ class FreeformWindow(
         val maxX = displayWidth / 2 - containerWidth / 2
         val minY = -displayHeight / 2 + containerHeight / 2
         val maxY = displayHeight / 2 - containerHeight / 2
-        minimizedIconImage.setImageDrawable(appIcon)
+        minimizedIconImage.setImageDrawable(icon)
         windowParams.apply {
             width = containerWidth
             height = containerHeight
@@ -585,6 +584,8 @@ class FreeformWindow(
                 this.height = height
             }
         }
+        val layoutWidth = freeformLayout.width.takeIf { it > 0 } ?: return
+        val layoutHeight = freeformLayout.height.takeIf { it > 0 } ?: return
         val hostWidth = FreeformWindowManager.getHostWidth().takeIf { it > 0 }
             ?: defaultDisplayWidth
         val hostHeight = FreeformWindowManager.getHostHeight().takeIf { it > 0 }
@@ -597,9 +598,9 @@ class FreeformWindow(
             ?: SystemBarUtils.getStatusBarHeight(context)
         val navigationBarHeight = systemBarInsets?.bottom?.takeIf { it > 0 }
             ?: context.resources.getDimensionPixelSize(com.android.internal.R.dimen.navigation_bar_height)
-        val maxX = (hostWidth - freeformLayout.width).coerceAtLeast(0) / 2
-        val minY = -hostHeight / 2 + statusBarHeight + freeformLayout.height / 2
-        val maxY = hostHeight / 2 - navigationBarHeight - freeformLayout.height / 2
+        val maxX = (hostWidth - layoutWidth).coerceAtLeast(0) / 2
+        val minY = -hostHeight / 2 + statusBarHeight + layoutHeight / 2
+        val maxY = hostHeight / 2 - navigationBarHeight - layoutHeight / 2
         val (lowerY, upperY) = if (minY <= maxY) minY to maxY else {
             val safeAreaCenter = (statusBarHeight - navigationBarHeight) / 2
             safeAreaCenter to safeAreaCenter

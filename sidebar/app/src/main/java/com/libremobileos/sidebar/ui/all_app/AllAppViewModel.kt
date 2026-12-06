@@ -21,6 +21,7 @@ import com.libremobileos.sidebar.utils.Logger
 import com.libremobileos.sidebar.utils.getBadgedIcon
 import com.libremobileos.sidebar.utils.getSidebarFilteredUsers
 import com.libremobileos.sidebar.utils.getInfo
+import com.libremobileos.sidebar.utils.isResizeableActivity
 import com.libremobileos.sidebar.utils.isSidebarUserAllowed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,13 +80,18 @@ class AllAppViewModel(private val application: Application): AndroidViewModel(ap
                     return
                 }
                 if (launchIntent != null && launchIntent.component != null) {
+                    val component = launchIntent.component!!
+                    if (!application.isResizeableActivity(component)) {
+                        logger.d("onPackageAdded: activity not resizeable, skipped $component")
+                        return
+                    }
                     viewModelScope.launch(Dispatchers.IO) {
                         allAppList.add(
                             AppInfo(
                                 info.loadLabel(application.packageManager).toString(),
                                 application.getBadgedIcon(info, user),
                                 info.packageName,
-                                launchIntent.component!!.className,
+                                component.className,
                                 userId
                             )
                         )
@@ -93,14 +99,20 @@ class AllAppViewModel(private val application: Application): AndroidViewModel(ap
                         _appList.value = allAppList.toList()
                     }
                 }
+            }.onFailure { e ->
+                logger.e("onPackageAdded: error in $packageName", e)
             }
         }
 
         override fun onPackageChanged(packageName: String, user: UserHandle) {
             logger.d("onPackageChanged: $packageName")
-            val appInfo = application.packageManager.getApplicationInfo(packageName, 0)
-            if (!appInfo.enabled) {
-                onPackageRemoved(packageName, user)
+            runCatching {
+                val appInfo = application.packageManager.getApplicationInfo(packageName, 0)
+                if (!appInfo.enabled) {
+                    onPackageRemoved(packageName, user)
+                }
+            }.onFailure { e ->
+                logger.e("onPackageChanged: error in $packageName", e)
             }
         }
 
@@ -148,12 +160,17 @@ class AllAppViewModel(private val application: Application): AndroidViewModel(ap
             userManager.getSidebarFilteredUsers().forEach { userInfo ->
                 val list = launcherApps.getActivityList(null, userInfo.userHandle)
                 list.forEach { info ->
+                    val component = info.componentName
+                    if (!application.isResizeableActivity(component)) {
+                        logger.d("activity not resizeable, skipped $component")
+                        return@forEach
+                    }
                     allAppList.add(
                         AppInfo(
                             info.label.toString(),
                             info.getBadgedIcon(0),
-                            info.componentName.packageName,
-                            info.componentName.className,
+                            component.packageName,
+                            component.className,
                             userInfo.userId
                         )
                     )

@@ -83,6 +83,7 @@ fun SidebarCustomizationSettingsPage(
                             stringResource(R.string.sidebar_transparency_value, transparency),
                             transparency,
                             0.1f..1f,
+                            8,
                         ) {
                             transparency = it
                             update { putFloat("slider_transparency", it) }
@@ -91,6 +92,7 @@ fun SidebarCustomizationSettingsPage(
                             stringResource(R.string.sidebar_length_value, sliderLength),
                             sliderLength.toFloat(),
                             100f..500f,
+                            19,
                         ) {
                             sliderLength = it.toInt()
                             update { putInt("slider_length", sliderLength) }
@@ -99,6 +101,7 @@ fun SidebarCustomizationSettingsPage(
                             stringResource(R.string.sidebar_width_value, sliderWidth),
                             sliderWidth.toFloat(),
                             20f..200f,
+                            17,
                         ) {
                             sliderWidth = it.toInt()
                             update { putInt("slider_width", sliderWidth) }
@@ -132,6 +135,7 @@ fun SidebarCustomizationSettingsPage(
                             stringResource(R.string.sidebar_icon_size_value, iconSize),
                             iconSize.toFloat(),
                             30f..80f,
+                            9,
                         ) {
                             iconSize = it.toInt(); update { putInt("sidebar_icon_size", iconSize) }
                         }
@@ -139,6 +143,7 @@ fun SidebarCustomizationSettingsPage(
                             stringResource(R.string.sidebar_icon_padding_value, iconPadding),
                             iconPadding.toFloat(),
                             4f..20f,
+                            15,
                         ) {
                             iconPadding = it.toInt(); update { putInt("sidebar_icon_padding", iconPadding) }
                         }
@@ -146,6 +151,7 @@ fun SidebarCustomizationSettingsPage(
                             stringResource(R.string.sidebar_column_spacing_value, columnSpacing),
                             columnSpacing.toFloat(),
                             1f..12f,
+                            10,
                         ) {
                             columnSpacing = it.toInt(); update { putInt("sidebar_column_spacing", columnSpacing) }
                         }
@@ -153,6 +159,7 @@ fun SidebarCustomizationSettingsPage(
                             stringResource(R.string.sidebar_corner_radius_value, cornerRadius.toInt()),
                             cornerRadius,
                             0f..32f,
+                            15,
                         ) {
                             cornerRadius = it; update { putFloat("sidebar_corner_radius", it) }
                         }
@@ -160,6 +167,7 @@ fun SidebarCustomizationSettingsPage(
                             stringResource(R.string.sidebar_bg_transparency_value, backgroundTransparency),
                             backgroundTransparency,
                             0.1f..1f,
+                            8,
                         ) {
                             backgroundTransparency = it; update { putFloat("sidebar_background_transparency", it) }
                         }

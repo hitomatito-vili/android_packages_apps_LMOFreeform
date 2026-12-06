@@ -90,6 +90,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         const val SLIDER_TRANSPARENCY = "slider_transparency"
         const val SLIDER_LENGTH = "slider_length"
+        const val SLIDER_WIDTH = "slider_width"
         const val SIDEBAR_COLUMNS = "sidebar_columns"
         const val SIDEBAR_ICON_SIZE = "sidebar_icon_size"
         const val SIDEBAR_ICON_PADDING = "sidebar_icon_padding"
@@ -198,11 +199,12 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     restoreSidelineVisualState(scheduleAutoHide = !isShowingSidebar)
                 }
             }
-            SLIDER_LENGTH, SIDELINE_POSITION_X, SIDELINE_POSITION_Y_PORTRAIT, SIDELINE_POSITION_Y_LANDSCAPE -> {
+            SLIDER_LENGTH, SLIDER_WIDTH, SIDELINE_POSITION_X, SIDELINE_POSITION_Y_PORTRAIT, SIDELINE_POSITION_Y_LANDSCAPE -> {
                 if (isShowingSideline) {
+                    layoutParams.width = getSliderWidth()
                     layoutParams.height = getSliderLength()
                     sideLineView.setSystemGestureExclusionRects(
-                        listOf(Rect(0, 0, SIDELINE_WIDTH, getSliderLength()))
+                        listOf(Rect(0, 0, getSliderWidth(), getSliderLength()))
                     )
                     updateSidelinePosition()
                     if (!isShowingSidebar) {
@@ -272,7 +274,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     override fun endMoveSideline() {
         logger.d("endMoveSideline")
         layoutParams.apply {
-            width = SIDELINE_WIDTH
+            width = getSliderWidth()
             y = constrainY(y)
         }
         updateViewLayout()
@@ -311,6 +313,10 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         return sharedPrefs.getInt(SLIDER_LENGTH, DEFAULT_SIDELINE_HEIGHT)
     }
 
+    private fun getSliderWidth(): Int {
+        return sharedPrefs.getInt(SLIDER_WIDTH, SIDELINE_WIDTH)
+    }
+
     private fun createView() =
         SidebarView(this@SidebarService, viewModel, object : SidebarView.Callback {
             override fun onRemove() {
@@ -346,7 +352,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         layoutParams.apply {
             type = LayoutParams.TYPE_APPLICATION_OVERLAY
-            width = SIDELINE_WIDTH
+            width = getSliderWidth()
             height = getSliderLength()
             flags = LayoutParams.FLAG_NOT_FOCUSABLE or
                     LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -363,7 +369,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         sideLineView.translationX = 0f
 
         sideLineView.setSystemGestureExclusionRects(
-            listOf(Rect(0, 0, SIDELINE_WIDTH, getSliderLength()))
+            listOf(Rect(0, 0, getSliderWidth(), getSliderLength()))
         )
 
         updateSidelinePosition()
@@ -485,7 +491,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         isSidelineAutoHidden = false
         sideLineView.animate().cancel()
         sideLineView.animate()
-            .translationX(sidelinePositionX * 1.0f * SIDELINE_WIDTH)
+            .translationX(sidelinePositionX * 1.0f * getSliderWidth())
             .setDuration(300)
             .start()
     }
@@ -526,7 +532,10 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         logger.d("hideSidelineForInactivity")
         // Dim only; never make it fully invisible or users lose the handle.
         isSidelineAutoHidden = true
-        val inactiveAlpha = (sharedPrefs.getFloat(SLIDER_TRANSPARENCY, 1.0f) * 0.35f).coerceIn(0.18f, 0.45f)
+        val transparency = sharedPrefs.getFloat(SLIDER_TRANSPARENCY, 1.0f)
+        val inactiveAlpha = (transparency * 0.35f)
+            .coerceIn(0.08f, 0.45f)
+            .coerceAtMost(transparency)
         sideLineView.animate().cancel()
         sideLineView.animate()
             .translationX(0f)

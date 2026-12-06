@@ -16,6 +16,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -35,7 +36,7 @@ import com.libremobileos.sidebar.bean.SidebarAppInfo
 fun SidebarSettingsPage(viewModel: SidebarSettingsViewModel) {
     val context = LocalContext.current
     val navController = rememberNavController()
-    val mainChecked = remember { mutableStateOf(viewModel.getSidebarEnabled()) }
+    val mainChecked = rememberSaveable { mutableStateOf(viewModel.getSidebarEnabled()) }
 
     androidx.compose.runtime.CompositionLocalProvider(navController.localNavController()) {
         SettingsScaffold(
@@ -86,7 +87,10 @@ fun SidebarAppList(viewModel: SidebarSettingsViewModel) {
     val sidebarApps by viewModel.appListFlow.collectAsState()
     Category(title = stringResource(R.string.sidebar_app_setting_label)) {
         LazyColumn {
-            items(sidebarApps) { appInfo ->
+            items(
+                items = sidebarApps,
+                key = { "${it.packageName}/${it.activityName}/${it.userId}" },
+            ) { appInfo ->
                 SidebarAppListItem(appInfo) { isChecked ->
                     if (isChecked) viewModel.addSidebarApp(appInfo)
                     else viewModel.deleteSidebarApp(appInfo)
@@ -98,7 +102,7 @@ fun SidebarAppList(viewModel: SidebarSettingsViewModel) {
 
 @Composable
 fun SidebarAppListItem(appInfo: SidebarAppInfo, onCheckedChange: (Boolean) -> Unit) {
-    val appChecked = remember { mutableStateOf(appInfo.isSidebarApp) }
+    val appChecked = rememberSaveable { mutableStateOf(appInfo.isSidebarApp) }
     SwitchPreference(model = object : SwitchPreferenceModel {
         override val title = appInfo.label
         override val icon = @Composable {
@@ -123,7 +127,7 @@ fun SidebarSettingSwitch(
     isChecked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    val checked = remember { mutableStateOf(isChecked) }
+    val checked = rememberSaveable { mutableStateOf(isChecked) }
     SwitchPreference(model = object : SwitchPreferenceModel {
         override val title = title
         override val summary = { summary.orEmpty() }
