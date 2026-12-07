@@ -3,9 +3,10 @@ package com.libremobileos.sidebar.receiver
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.libremobileos.sidebar.app.SidebarApplication
+import com.libremobileos.sidebar.service.SidebarMonitorService
 import com.libremobileos.sidebar.service.SidebarService
 import com.libremobileos.sidebar.utils.Logger
-import java.util.logging.Handler
 
 /**
  * @author KindBrave
@@ -21,6 +22,15 @@ class BootReceiver : BroadcastReceiver() {
         if (intent.action == BOOT) {
             logger.d("Boot Completed")
             context.startService(Intent(context, SidebarService::class.java))
+
+            val sharedPrefs = context.getSharedPreferences(SidebarApplication.CONFIG, Context.MODE_PRIVATE)
+            val autoEnableEnabled = sharedPrefs.getBoolean(SidebarMonitorService.KEY_AUTO_ENABLE_SELECTED_APPS, false)
+            val mainEnabled = sharedPrefs.getBoolean(SidebarService.SIDELINE, false)
+
+            if (autoEnableEnabled || mainEnabled) {
+                context.startService(Intent(context, SidebarMonitorService::class.java))
+                logger.d("Started SidebarMonitorService")
+            }
         }
     }
 }

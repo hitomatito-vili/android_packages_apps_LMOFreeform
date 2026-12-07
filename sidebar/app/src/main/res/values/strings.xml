@@ -6,9 +6,38 @@
     <string name="sidebar_label">Sidebar</string>
     <string name="sidebar_summary">Quickly open apps in a floating window</string>
     <string name="sidebar_app_setting_label">Pinned apps</string>
+    <string name="sidebar_search_apps">Search apps</string>
     <string name="sidebar_settings_description">Open sidebar settings</string>
     <string name="sidebar_predicted_apps">Show app suggestions</string>
-    <string name="sidebar_predicted_apps_summary">Show upto 6 suggested apps below pinned apps</string>
+    <string name="sidebar_predicted_apps_summary">Show up to 6 suggested apps below pinned apps</string>
+    <string name="sidebar_auto_enable_selected_apps">Auto enable sidebar for selected apps</string>
+    <string name="sidebar_auto_enable_selected_apps_summary">Automatically show sidebar when configured apps are launched</string>
+    <string name="sidebar_per_app_config">Configure apps</string>
+    <string name="sidebar_per_app_config_summary">Select apps that should automatically enable sidebar</string>
+    <string name="sidebar_freeform_control_mode">Freeform control mode</string>
+    <string name="sidebar_freeform_control_gesture">Gesture</string>
+    <string name="sidebar_freeform_control_button">Button</string>
+
+    <!-- Sidebar panel -->
+    <string name="sidebar_close">Close sidebar</string>
+    <string name="sidebar_section_open_windows">Open windows</string>
+    <string name="sidebar_section_open_windows_count">Open windows (%1$d)</string>
+    <string name="sidebar_close_window">Close window</string>
+    <string name="sidebar_close_all_windows">Close all</string>
+    <string name="sidebar_minimize_window">Minimize</string>
+    <string name="sidebar_restore_window">Restore</string>
+    <string name="sidebar_window_minimized">Minimized</string>
+    <string name="sidebar_window_floating">Floating</string>
+    <string name="sidebar_section_pinned">Pinned</string>
+    <string name="sidebar_section_suggested">Suggested</string>
+    <string name="sidebar_empty_pinned">No pinned apps. Long-press an app to pin it.</string>
+    <string name="sidebar_all_apps">All apps</string>
+    <string name="sidebar_open_settings">Sidebar settings</string>
+    <string name="sidebar_menu_pin">Pin to sidebar</string>
+    <string name="sidebar_menu_unpin">Unpin</string>
+    <string name="sidebar_menu_app_info">App info</string>
+    <string name="sidebar_menu_expand">Expand sidebar</string>
+    <string name="sidebar_menu_collapse">Collapse sidebar</string>
 
     <!-- Sidebar customization -->
     <string name="sidebar_customization_title">Sidebar customization</string>

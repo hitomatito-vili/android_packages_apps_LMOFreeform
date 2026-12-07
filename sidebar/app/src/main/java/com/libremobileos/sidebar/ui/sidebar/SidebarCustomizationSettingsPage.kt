@@ -34,6 +34,7 @@ import com.android.settingslib.spa.framework.compose.LocalNavController
 import com.android.settingslib.spa.framework.compose.NavControllerWrapper
 import com.android.settingslib.spa.widget.scaffold.SettingsScaffold
 import com.libremobileos.sidebar.R
+import com.libremobileos.sidebar.service.SidebarService
 
 @Composable
 fun SidebarCustomizationSettingsPage(
@@ -42,22 +43,48 @@ fun SidebarCustomizationSettingsPage(
     onSettingChanged: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
-    var transparency by remember { mutableStateOf(sharedPrefs.getFloat("slider_transparency", 0.8f)) }
-    var sliderLength by remember { mutableStateOf(sharedPrefs.getInt("slider_length", 200)) }
-    var position by remember { mutableStateOf(sharedPrefs.getInt("sideline_position_x", 1)) }
-    var columnCount by remember { mutableStateOf(sharedPrefs.getInt("sidebar_columns", 1)) }
-    var sliderWidth by remember { mutableStateOf(sharedPrefs.getInt("slider_width", 100)) }
-    var iconSize by remember { mutableStateOf(sharedPrefs.getInt("sidebar_icon_size", 40)) }
-    var iconPadding by remember { mutableStateOf(sharedPrefs.getInt("sidebar_icon_padding", 7)) }
-    var columnSpacing by remember { mutableStateOf(sharedPrefs.getInt("sidebar_column_spacing", 4)) }
-    var cornerRadius by remember { mutableStateOf(sharedPrefs.getFloat("sidebar_corner_radius", 24f)) }
-    var backgroundTransparency by remember {
-        mutableStateOf(sharedPrefs.getFloat("sidebar_background_transparency", 0.8f))
+    var transparency by remember {
+        mutableStateOf(sharedPrefs.getFloat(SidebarService.SLIDER_TRANSPARENCY, 0.4f))
     }
-    var showShadow by remember { mutableStateOf(sharedPrefs.getBoolean("sidebar_show_shadow", true)) }
-    var tapToOpen by remember { mutableStateOf(sharedPrefs.getBoolean("sidebar_tap_to_open", false)) }
-    var swipeToOpen by remember { mutableStateOf(sharedPrefs.getBoolean("sidebar_swipe_to_open", true)) }
-    var hideOnGameSpace by remember { mutableStateOf(sharedPrefs.getBoolean("sidebar_hide_on_gamespace", false)) }
+    var sliderLength by remember {
+        mutableStateOf(sharedPrefs.getInt(SidebarService.SLIDER_LENGTH, 200))
+    }
+    var position by remember {
+        mutableStateOf(sharedPrefs.getInt(SidebarService.SIDELINE_POSITION_X, 1))
+    }
+    var columnCount by remember {
+        mutableStateOf(sharedPrefs.getInt(SidebarService.SIDEBAR_COLUMNS, 1))
+    }
+    var sliderWidth by remember {
+        mutableStateOf(sharedPrefs.getInt(SidebarService.SLIDER_WIDTH, 20))
+    }
+    var iconSize by remember {
+        mutableStateOf(sharedPrefs.getInt(SidebarService.SIDEBAR_ICON_SIZE, 40))
+    }
+    var iconPadding by remember {
+        mutableStateOf(sharedPrefs.getInt(SidebarService.SIDEBAR_ICON_PADDING, 7))
+    }
+    var columnSpacing by remember {
+        mutableStateOf(sharedPrefs.getInt(SidebarService.SIDEBAR_COLUMN_SPACING, 4))
+    }
+    var cornerRadius by remember {
+        mutableStateOf(sharedPrefs.getFloat(SidebarService.SIDEBAR_CORNER_RADIUS, 24f))
+    }
+    var backgroundTransparency by remember {
+        mutableStateOf(sharedPrefs.getFloat(SidebarService.SIDEBAR_BACKGROUND_TRANSPARENCY, 0.8f))
+    }
+    var showShadow by remember {
+        mutableStateOf(sharedPrefs.getBoolean(SidebarService.SIDEBAR_SHOW_SHADOW, true))
+    }
+    var tapToOpen by remember {
+        mutableStateOf(sharedPrefs.getBoolean(SidebarService.SIDEBAR_TAP_TO_OPEN, false))
+    }
+    var swipeToOpen by remember {
+        mutableStateOf(sharedPrefs.getBoolean(SidebarService.SIDEBAR_SWIPE_TO_OPEN, true))
+    }
+    var hideOnGameSpace by remember {
+        mutableStateOf(sharedPrefs.getBoolean(SidebarService.SIDEBAR_HIDE_ON_GAMESPACE, false))
+    }
 
     fun update(block: SharedPreferences.Editor.() -> Unit) {
         sharedPrefs.edit().apply(block).apply()
@@ -80,42 +107,51 @@ fun SidebarCustomizationSettingsPage(
                 item {
                     CustomizationSection(stringResource(R.string.sidebar_section_slider)) {
                         SliderSetting(
-                            stringResource(R.string.sidebar_transparency_value, transparency),
-                            transparency,
-                            0.1f..1f,
-                            8,
-                        ) {
-                            transparency = it
-                            update { putFloat("slider_transparency", it) }
-                        }
+                            title = stringResource(R.string.sidebar_transparency_value, transparency),
+                            value = transparency,
+                            range = 0.1f..1f,
+                            steps = 8,
+                            onValueChange = { transparency = it },
+                            onValueChangeFinished = {
+                                update { putFloat(SidebarService.SLIDER_TRANSPARENCY, transparency) }
+                            },
+                        )
                         SliderSetting(
-                            stringResource(R.string.sidebar_length_value, sliderLength),
-                            sliderLength.toFloat(),
-                            100f..500f,
-                            19,
-                        ) {
-                            sliderLength = it.toInt()
-                            update { putInt("slider_length", sliderLength) }
-                        }
+                            title = stringResource(R.string.sidebar_length_value, sliderLength),
+                            value = sliderLength.toFloat(),
+                            range = 100f..500f,
+                            steps = 19,
+                            onValueChange = { sliderLength = it.toInt() },
+                            onValueChangeFinished = {
+                                update { putInt(SidebarService.SLIDER_LENGTH, sliderLength) }
+                            },
+                        )
                         SliderSetting(
-                            stringResource(R.string.sidebar_width_value, sliderWidth),
-                            sliderWidth.toFloat(),
-                            20f..200f,
-                            17,
-                        ) {
-                            sliderWidth = it.toInt()
-                            update { putInt("slider_width", sliderWidth) }
-                        }
+                            title = stringResource(R.string.sidebar_width_value, sliderWidth),
+                            value = sliderWidth.toFloat(),
+                            range = 20f..200f,
+                            steps = 17,
+                            onValueChange = { sliderWidth = it.toInt() },
+                            onValueChangeFinished = {
+                                update { putInt(SidebarService.SLIDER_WIDTH, sliderWidth) }
+                            },
+                        )
                         Text(stringResource(R.string.sidebar_position_label))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
                                 position == -1,
-                                { position = -1; update { putInt("sideline_position_x", position) } },
+                                {
+                                    position = -1
+                                    update { putInt(SidebarService.SIDELINE_POSITION_X, position) }
+                                },
                                 label = { Text(stringResource(R.string.sidebar_left)) },
                             )
                             FilterChip(
                                 position == 1,
-                                { position = 1; update { putInt("sideline_position_x", position) } },
+                                {
+                                    position = 1
+                                    update { putInt(SidebarService.SIDELINE_POSITION_X, position) }
+                                },
                                 label = { Text(stringResource(R.string.sidebar_right)) },
                             )
                         }
@@ -124,53 +160,84 @@ fun SidebarCustomizationSettingsPage(
                 item {
                     CustomizationSection(stringResource(R.string.sidebar_section_layout)) {
                         SliderSetting(
-                            pluralStringResource(R.plurals.sidebar_columns_value, columnCount, columnCount),
-                            columnCount.toFloat(),
-                            1f..3f,
-                            1,
-                        ) {
-                            columnCount = it.toInt(); update { putInt("sidebar_columns", columnCount) }
+                            title = pluralStringResource(
+                                R.plurals.sidebar_columns_value, columnCount, columnCount
+                            ),
+                            value = columnCount.toFloat(),
+                            range = 1f..3f,
+                            steps = 1,
+                            onValueChange = { columnCount = it.toInt() },
+                            onValueChangeFinished = {
+                                update { putInt(SidebarService.SIDEBAR_COLUMNS, columnCount) }
+                            },
+                        )
+                        SliderSetting(
+                            title = stringResource(R.string.sidebar_icon_size_value, iconSize),
+                            value = iconSize.toFloat(),
+                            range = 30f..80f,
+                            steps = 9,
+                            onValueChange = { iconSize = it.toInt() },
+                            onValueChangeFinished = {
+                                update { putInt(SidebarService.SIDEBAR_ICON_SIZE, iconSize) }
+                            },
+                        )
+                        SliderSetting(
+                            title = stringResource(R.string.sidebar_icon_padding_value, iconPadding),
+                            value = iconPadding.toFloat(),
+                            range = 4f..20f,
+                            steps = 15,
+                            onValueChange = { iconPadding = it.toInt() },
+                            onValueChangeFinished = {
+                                update { putInt(SidebarService.SIDEBAR_ICON_PADDING, iconPadding) }
+                            },
+                        )
+                        if (columnCount > 1) {
+                            SliderSetting(
+                                title = stringResource(
+                                    R.string.sidebar_column_spacing_value, columnSpacing
+                                ),
+                                value = columnSpacing.toFloat(),
+                                range = 1f..12f,
+                                steps = 10,
+                                onValueChange = { columnSpacing = it.toInt() },
+                                onValueChangeFinished = {
+                                    update {
+                                        putInt(SidebarService.SIDEBAR_COLUMN_SPACING, columnSpacing)
+                                    }
+                                },
+                            )
                         }
                         SliderSetting(
-                            stringResource(R.string.sidebar_icon_size_value, iconSize),
-                            iconSize.toFloat(),
-                            30f..80f,
-                            9,
-                        ) {
-                            iconSize = it.toInt(); update { putInt("sidebar_icon_size", iconSize) }
-                        }
+                            title = stringResource(
+                                R.string.sidebar_corner_radius_value, cornerRadius.toInt()
+                            ),
+                            value = cornerRadius,
+                            range = 0f..32f,
+                            steps = 15,
+                            onValueChange = { cornerRadius = it },
+                            onValueChangeFinished = {
+                                update {
+                                    putFloat(SidebarService.SIDEBAR_CORNER_RADIUS, cornerRadius)
+                                }
+                            },
+                        )
                         SliderSetting(
-                            stringResource(R.string.sidebar_icon_padding_value, iconPadding),
-                            iconPadding.toFloat(),
-                            4f..20f,
-                            15,
-                        ) {
-                            iconPadding = it.toInt(); update { putInt("sidebar_icon_padding", iconPadding) }
-                        }
-                        if (columnCount > 1) SliderSetting(
-                            stringResource(R.string.sidebar_column_spacing_value, columnSpacing),
-                            columnSpacing.toFloat(),
-                            1f..12f,
-                            10,
-                        ) {
-                            columnSpacing = it.toInt(); update { putInt("sidebar_column_spacing", columnSpacing) }
-                        }
-                        SliderSetting(
-                            stringResource(R.string.sidebar_corner_radius_value, cornerRadius.toInt()),
-                            cornerRadius,
-                            0f..32f,
-                            15,
-                        ) {
-                            cornerRadius = it; update { putFloat("sidebar_corner_radius", it) }
-                        }
-                        SliderSetting(
-                            stringResource(R.string.sidebar_bg_transparency_value, backgroundTransparency),
-                            backgroundTransparency,
-                            0.1f..1f,
-                            8,
-                        ) {
-                            backgroundTransparency = it; update { putFloat("sidebar_background_transparency", it) }
-                        }
+                            title = stringResource(
+                                R.string.sidebar_bg_transparency_value, backgroundTransparency
+                            ),
+                            value = backgroundTransparency,
+                            range = 0.1f..1f,
+                            steps = 8,
+                            onValueChange = { backgroundTransparency = it },
+                            onValueChangeFinished = {
+                                update {
+                                    putFloat(
+                                        SidebarService.SIDEBAR_BACKGROUND_TRANSPARENCY,
+                                        backgroundTransparency,
+                                    )
+                                }
+                            },
+                        )
                     }
                 }
                 item {
@@ -178,7 +245,7 @@ fun SidebarCustomizationSettingsPage(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(showShadow, {
                                 showShadow = it
-                                update { putBoolean("sidebar_show_shadow", it) }
+                                update { putBoolean(SidebarService.SIDEBAR_SHOW_SHADOW, it) }
                             })
                             Text(
                                 stringResource(R.string.sidebar_drop_shadow_title),
@@ -209,7 +276,7 @@ fun SidebarCustomizationSettingsPage(
                                     checked = tapToOpen,
                                     onCheckedChange = {
                                         tapToOpen = it
-                                        update { putBoolean("sidebar_tap_to_open", it) }
+                                        update { putBoolean(SidebarService.SIDEBAR_TAP_TO_OPEN, it) }
                                     }
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -231,7 +298,7 @@ fun SidebarCustomizationSettingsPage(
                                     checked = swipeToOpen,
                                     onCheckedChange = {
                                         swipeToOpen = it
-                                        update { putBoolean("sidebar_swipe_to_open", it) }
+                                        update { putBoolean(SidebarService.SIDEBAR_SWIPE_TO_OPEN, it) }
                                     },
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -253,7 +320,11 @@ fun SidebarCustomizationSettingsPage(
                                     checked = hideOnGameSpace,
                                     onCheckedChange = {
                                         hideOnGameSpace = it
-                                        update { putBoolean("sidebar_hide_on_gamespace", it) }
+                                        update {
+                                            putBoolean(
+                                                SidebarService.SIDEBAR_HIDE_ON_GAMESPACE, it
+                                            )
+                                        }
                                     },
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -272,26 +343,45 @@ fun SidebarCustomizationSettingsPage(
                 item {
                     OutlinedButton(
                         onClick = {
-                            transparency = 0.8f; sliderLength = 200; position = 1; columnCount = 1
-                            sliderWidth = 100; iconSize = 40; iconPadding = 7; columnSpacing = 4
-                            cornerRadius = 24f; backgroundTransparency = 0.8f; showShadow = true
+                            transparency = 0.4f
+                            sliderLength = 200
+                            position = 1
+                            columnCount = 1
+                            sliderWidth = 20
+                            iconSize = 40
+                            iconPadding = 7
+                            columnSpacing = 4
+                            cornerRadius = 24f
+                            backgroundTransparency = 0.8f
+                            showShadow = true
                             tapToOpen = false
                             swipeToOpen = true
                             hideOnGameSpace = false
                             update {
-                                putFloat("slider_transparency", transparency); putInt("slider_length", sliderLength)
-                                putInt("sideline_position_x", position); putInt("sidebar_columns", columnCount)
-                                putInt("slider_width", sliderWidth); putInt("sidebar_icon_size", iconSize)
-                                putInt("sidebar_icon_padding", iconPadding); putInt("sidebar_column_spacing", columnSpacing)
-                                putFloat("sidebar_corner_radius", cornerRadius)
-                                putFloat("sidebar_background_transparency", backgroundTransparency)
-                                putBoolean("sidebar_show_shadow", showShadow)
-                                putBoolean("sidebar_tap_to_open", tapToOpen)
-                                putBoolean("sidebar_swipe_to_open", swipeToOpen)
-                                putBoolean("sidebar_hide_on_gamespace", hideOnGameSpace)
+                                putFloat(SidebarService.SLIDER_TRANSPARENCY, transparency)
+                                putInt(SidebarService.SLIDER_LENGTH, sliderLength)
+                                putInt(SidebarService.SIDELINE_POSITION_X, position)
+                                putInt(SidebarService.SIDEBAR_COLUMNS, columnCount)
+                                putInt(SidebarService.SLIDER_WIDTH, sliderWidth)
+                                putInt(SidebarService.SIDEBAR_ICON_SIZE, iconSize)
+                                putInt(SidebarService.SIDEBAR_ICON_PADDING, iconPadding)
+                                putInt(SidebarService.SIDEBAR_COLUMN_SPACING, columnSpacing)
+                                putFloat(SidebarService.SIDEBAR_CORNER_RADIUS, cornerRadius)
+                                putFloat(
+                                    SidebarService.SIDEBAR_BACKGROUND_TRANSPARENCY,
+                                    backgroundTransparency,
+                                )
+                                putBoolean(SidebarService.SIDEBAR_SHOW_SHADOW, showShadow)
+                                putBoolean(SidebarService.SIDEBAR_TAP_TO_OPEN, tapToOpen)
+                                putBoolean(SidebarService.SIDEBAR_SWIPE_TO_OPEN, swipeToOpen)
+                                putBoolean(
+                                    SidebarService.SIDEBAR_HIDE_ON_GAMESPACE, hideOnGameSpace
+                                )
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp),
                     ) { Text(stringResource(R.string.sidebar_reset_defaults)) }
                 }
             }
@@ -301,7 +391,9 @@ fun SidebarCustomizationSettingsPage(
 
 @Composable
 private fun CustomizationSection(title: String, content: @Composable () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
+    Card(modifier = Modifier
+        .fillMaxWidth()
+        .padding(top = 16.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(12.dp))
@@ -317,7 +409,15 @@ private fun SliderSetting(
     range: ClosedFloatingPointRange<Float>,
     steps: Int = 0,
     onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
 ) {
     Text(title)
-    Slider(value, onValueChange, Modifier.fillMaxWidth(), valueRange = range, steps = steps)
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        valueRange = range,
+        steps = steps,
+        onValueChangeFinished = onValueChangeFinished,
+    )
 }

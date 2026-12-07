@@ -23,4 +23,12 @@ interface ILMOFreeformUIService {
     void resizeFreeform(IBinder appToken, int width, int height, int densityDpi) = 3;
     void releaseFreeform(IBinder appToken) = 4;
     boolean ping() = 5;
+    // freeformId is packageName,activityName,userId
+    List<String> getFreeformIds() = 6;
+    // bring the window to front, restoring it if it is minimized
+    void bringFreeformToFront(String freeformId) = 7;
+    // minimize a freeform window to its dock icon
+    void minimizeFreeform(String freeformId) = 8;
+    // true when the window exists and is currently minimized
+    boolean isFreeformMinimized(String freeformId) = 9;
 }

@@ -3,6 +3,6 @@
     <string name="freeform_action_back">Back</string>
     <string name="freeform_action_minimize">Minimize</string>
     <string name="freeform_action_maximize">Maximize</string>
-    <string name="freeform_action_pin">Pin</string>
+    <string name="freeform_action_close">Close</string>
     <string name="freeform_app_icon">App icon</string>
 </resources>

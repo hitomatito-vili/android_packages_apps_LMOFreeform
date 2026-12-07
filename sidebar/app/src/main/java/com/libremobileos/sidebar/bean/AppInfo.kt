@@ -13,9 +13,17 @@ data class AppInfo(
 ) {
     override fun equals(other: Any?): Boolean {
         if (other is AppInfo) {
-            if (packageName == other.packageName && activityName == other.activityName) return true
-            return false
+            return packageName == other.packageName &&
+                activityName == other.activityName &&
+                userId == other.userId
         }
         return false
+    }
+
+    override fun hashCode(): Int {
+        var result = packageName.hashCode()
+        result = 31 * result + activityName.hashCode()
+        result = 31 * result + userId
+        return result
     }
 }

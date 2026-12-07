@@ -10,6 +10,7 @@ import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
 import android.os.Handler
 import android.os.Process
+import android.provider.Settings
 import android.util.Slog
 import android.view.Display
 import android.view.DisplayInfo
@@ -109,7 +110,24 @@ class FreeformWindow(
     private var appIsLandscape = false
     private var followsDisplayOrientation = true
     private var hangUpAnimationRunning = false
+    private var pendingRestore = false
     private var rotationGeneration = 0
+    // Los controles de la barra (atrás/minimizar/maximizar/cerrar) empiezan ocultos para
+    // mantener una ventana flotante limpia y profesional. Se muestran al tocar la ventana
+    // y se ocultan solos tras unos segundos.
+    private var windowControlsVisible = false
+    private val hideControlsRunnable = Runnable { setWindowControlsVisible(false) }
+    private var cascadeOffsetX = 0
+    private var cascadeOffsetY = 0
+    private val destroyed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var taskStackListenerRegistered = false
+    private var secureContentListenerRegistered = false
+    private var rotationWatcherRegistered = false
+    // Referencias a los botones de la barra de título (asignadas en addFreeformView).
+    private var topBarArrowBack: View? = null
+    private lateinit var topBarMinimizeView: View
+    private lateinit var topBarMaximizeView: View
+    private lateinit var topBarCloseView: View
 
     companion object {
         private const val TAG = "LMOFreeform/FreeformWindow"
@@ -123,10 +141,19 @@ class FreeformWindow(
         private const val MINIMIZED_CONTAINER_WIDTH_DP = 88
         private const val MINIMIZED_CONTAINER_HEIGHT_DP = 72
         private const val MINIMIZED_PEEK_OFFSET_DP = 24
+        private const val MINIMIZED_DOCK_GAP_DP = 8
+        private const val MINIMIZED_DOCK_TOP_MARGIN_DP = 48
         private const val INITIAL_WINDOW_SIZE_FRACTION = 0.6f
         private const val MAX_WINDOW_HEIGHT_FRACTION = 0.9f
-        // App icon, four 24dp actions, and their margins in the top bar.
-        private const val MIN_WINDOW_WIDTH_DP = 160
+        private const val SNAP_THRESHOLD_DP = 24
+        // App icon, four 40dp actions, and their margins in the top bar need ~208dp;
+        // leave some room for the window title.
+        private const val MIN_WINDOW_WIDTH_DP = 240
+        private const val CONTROL_MODE_SETTING = "freeform_control_mode"
+        private const val CONTROL_MODE_BUTTON = "Button"
+        private const val CONTROL_MODE_GESTURE = "Gesture"
+        private const val LEGACY_BUTTON_MODE = "0"
+        private const val LEGACY_GESTURE_MODE = "1"
     }
 
     init {
@@ -179,6 +206,7 @@ class FreeformWindow(
             this.displayId = displayId
             freeformTaskStackListener = FreeformTaskStackListener(displayId, this)
             SystemServiceHolder.activityTaskManager.registerTaskStackListener(freeformTaskStackListener)
+            taskStackListenerRegistered = true
             if (appConfig.taskId != -1) {
                 dlog(TAG, "moving taskId=${appConfig.taskId} to freeform display")
                 freeformTaskStackListener!!.taskId = appConfig.taskId
@@ -209,6 +237,11 @@ class FreeformWindow(
                 return@post
             }
             arrowBack.setOnClickListener(RightViewClickListener(displayId))
+            topBarArrowBack = arrowBack
+            topBarArrowBack?.visibility = View.GONE
+            // A restored position may be stale after a rotation or display-size change.
+            // Wait for layout so makeSureFreeformInScreen sees real dimensions.
+            freeformLayout.post { makeSureFreeformInScreen() }
         }
     }
 
@@ -237,7 +270,10 @@ class FreeformWindow(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouch(view: View, event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_DOWN) bringToFront()
+        if (event.action == MotionEvent.ACTION_DOWN) {
+            bringToFront()
+            setWindowControlsVisible(true)
+        }
         val newEvent = MotionEvent.obtain(event)
         touchScaleMatrix.reset()
         touchScaleMatrix.setScale(freeformConfig.scale, freeformConfig.scale)
@@ -326,6 +362,31 @@ class FreeformWindow(
         FreeformWindowManager.bringToFront(this)
     }
 
+    /**
+     * Called from a binder thread: brings this window to front on the UI thread and restores it
+     * from the minimized dock if needed.
+     */
+    fun bringToFrontFromBinder() {
+        handler.post {
+            // The window can be reached from the service map before its view is attached.
+            if (!this::freeformLayout.isInitialized) return@post
+            bringToFront()
+            if (freeformConfig.isHangUp) {
+                handleHangUp()
+            }
+        }
+    }
+
+    fun isMinimized(): Boolean = freeformConfig.isHangUp
+
+    fun minimizeFromBinder() {
+        handler.post {
+            if (!this::freeformLayout.isInitialized) return@post
+            if (freeformConfig.isHangUp) return@post
+            handleHangUp()
+        }
+    }
+
     fun onActivityRequestedOrientationChanged(requestedOrientation: Int) {
         val fixedLandscape = requestedOrientation.toFixedLandscape()
         val followsDisplay = fixedLandscape == null
@@ -390,6 +451,15 @@ class FreeformWindow(
      * Called in system handler
      */
     @SuppressLint("WrongConstant")
+    private fun isButtonControlMode(): Boolean {
+        val mode = Settings.System.getString(context.contentResolver, CONTROL_MODE_SETTING)
+        return when {
+            mode.equals(CONTROL_MODE_BUTTON, ignoreCase = true) || mode == LEGACY_BUTTON_MODE -> true
+            mode.equals(CONTROL_MODE_GESTURE, ignoreCase = true) || mode == LEGACY_GESTURE_MODE -> false
+            else -> false
+        }
+    }
+
     private fun addFreeformView(): Boolean {
         dlog(TAG, "addFreeformView")
         val tmpFreeformLayout = resourceHolder.getLayout(FREEFORM_LAYOUT)!! ?: return false
@@ -401,20 +471,33 @@ class FreeformWindow(
         minimizedIconImage = resourceHolder.getLayoutChildViewByTag(freeformLayout, "minimizedIconImage") ?: return false
         val moveTouchListener = MoveTouchListener(this)
         topBarView.setOnTouchListener(moveTouchListener)
+        // Long-press en la barra de título también muestra los controles (además del toque en cualquier parte).
+        topBarView.setOnLongClickListener { setWindowControlsVisible(true); true }
         val appIconView = resourceHolder.getLayoutChildViewByTag<ImageView>(freeformLayout, "appIcon") ?: return false
         val packageNameView = resourceHolder.getLayoutChildViewByTag<TextView>(freeformLayout, "packageName") ?: return false
         val maximizeView = resourceHolder.getLayoutChildViewByTag<View>(freeformLayout, "maximizeView") ?: return false
         val minimizeView = resourceHolder.getLayoutChildViewByTag<View>(freeformLayout, "minimizeView") ?: return false
-        val pinView = resourceHolder.getLayoutChildViewByTag<View>(freeformLayout, "pinView") ?: return false
+        val closeView = resourceHolder.getLayoutChildViewByTag<View>(freeformLayout, "closeView") ?: return false
+        topBarMaximizeView = maximizeView
+        topBarMinimizeView = minimizeView
+        topBarCloseView = closeView
         val leftScaleView = resourceHolder.getLayoutChildViewByTag<View>(freeformLayout, "leftScaleView") ?: return false
         val rightScaleView = resourceHolder.getLayoutChildViewByTag<View>(freeformLayout, "rightScaleView") ?: return false
         val veilAppIconView = resourceHolder.getLayoutChildViewByTag<ImageView>(freeformLayout, "veilAppIcon") ?: return false
         veilAppIconView.setImageDrawable(appIcon)
         appIconView.setImageDrawable(appIcon)
         packageNameView.text = appPackageName
-        minimizeView.setOnClickListener(LeftViewClickListener(this))
-        maximizeView.setOnClickListener(MaximizeClickListener(this))
-        pinView.setOnClickListener(PinClickListener(this))
+        topBarMinimizeView.setOnClickListener(MinimizeClickListener(this))
+        topBarMaximizeView.setOnClickListener(MaximizeClickListener(this))
+        topBarCloseView.setOnClickListener(CloseClickListener(this))
+        // Los controles de ventana empiezan ocultos: diseño flotante limpio y profesional.
+        // Se muestran al tocar la ventana y se ocultan automáticamente.
+        // En modo "Button" (Infinity X) se muestran siempre.
+        val showControls = isButtonControlMode()
+        windowControlsVisible = showControls
+        topBarMinimizeView.visibility = if (showControls) View.VISIBLE else View.GONE
+        topBarMaximizeView.visibility = if (showControls) View.VISIBLE else View.GONE
+        topBarCloseView.visibility = if (showControls) View.VISIBLE else View.GONE
         leftScaleView.setOnTouchListener(ScaleTouchListener(this, false))
         rightScaleView.setOnTouchListener(ScaleTouchListener(this))
 
@@ -438,11 +521,16 @@ class FreeformWindow(
                     WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
             format = PixelFormat.RGBA_8888
             windowAnimations = android.R.style.Animation_Dialog
+            // Cascade new windows instead of stacking all of them at the exact center.
+            x = cascadeOffsetX
+            y = cascadeOffsetY
         }
         runCatching {
             check(FreeformWindowManager.attachWindowView(this))
             SystemServiceHolder.windowManager.watchRotation(rotationWatcher, Display.DEFAULT_DISPLAY)
+            rotationWatcherRegistered = true
             windowManagerInt.registerDisplaySecureContentListener(this)
+            secureContentListenerRegistered = true
         }.onFailure {
             Slog.e(TAG, "addView failed: $it")
             return false
@@ -453,16 +541,21 @@ class FreeformWindow(
     /**
      * Called in system handler
      */
-    @SuppressLint("ClickableViewAccessibility")
     fun handleHangUp() {
         dlog(TAG, "handleHangUp isHangUp=${freeformConfig.isHangUp}")
-        if (hangUpAnimationRunning) return
+        if (hangUpAnimationRunning) {
+            // A restore request can arrive mid-animation (e.g. tapping the window list while
+            // it is minimizing). Remember it and honor it once the animation finishes.
+            if (freeformConfig.isHangUp) pendingRestore = true
+            return
+        }
         if (freeformConfig.isHangUp) {
             hangUpAnimationRunning = true
             FreeformAnimation.scaleOut(freeformLayout, 120) {
                 restoreFromMinimized()
                 FreeformAnimation.scaleIn(freeformLayout, 180) {
                     hangUpAnimationRunning = false
+                    finishPendingRestore()
                 }
             }
         } else {
@@ -471,12 +564,58 @@ class FreeformWindow(
                 minimizeToIcon()
                 FreeformAnimation.scaleIn(freeformLayout, 180) {
                     hangUpAnimationRunning = false
+                    finishPendingRestore()
                 }
             }
         }
     }
 
+    private fun finishPendingRestore() {
+        if (!pendingRestore) return
+        pendingRestore = false
+        if (freeformConfig.isHangUp) handleHangUp()
+    }
+
+    /**
+     * Muestra u oculta los controles de la barra superior (atrás, minimizar, maximizar, cerrar).
+     * Empiezan ocultos para una ventana flotante limpia; al tocar la ventana se muestran y se
+     * ocultan solos tras 3 segundos con una animación fade suave.
+     */
+    private fun setWindowControlsVisible(visible: Boolean) {
+        val buttonMode = isButtonControlMode()
+        val effectiveVisible = if (buttonMode) true else visible
+        if (windowControlsVisible == effectiveVisible) {
+            // In button mode keep the auto-hide disabled.
+            if (buttonMode) handler.removeCallbacks(hideControlsRunnable)
+            return
+        }
+        windowControlsVisible = effectiveVisible
+        handler.post {
+            val controls = buildList {
+                if (::topBarMinimizeView.isInitialized) add(topBarMinimizeView)
+                if (::topBarMaximizeView.isInitialized) add(topBarMaximizeView)
+                if (::topBarCloseView.isInitialized) add(topBarCloseView)
+                topBarArrowBack?.let { add(it) }
+            }
+            if (controls.isEmpty()) return@post
+            if (effectiveVisible) {
+                // Fade-in: poner en VISIBLE con alpha 0, animar a 1.
+                controls.forEach { it.visibility = View.VISIBLE; it.alpha = 0f }
+                controls.forEach { it.animate().cancel(); it.animate().alpha(1f).setDuration(150).start() }
+                handler.removeCallbacks(hideControlsRunnable)
+                if (!buttonMode) {
+                    handler.postDelayed(hideControlsRunnable, 3000)
+                }
+            } else {
+                // Fade-out: animar a 0, luego poner en GONE.
+                controls.forEach { it.animate().cancel(); it.animate().alpha(0f).setDuration(150).withEndAction { it.visibility = View.GONE }.start() }
+                handler.removeCallbacks(hideControlsRunnable)
+            }
+        }
+    }
+
     private fun restoreFromMinimized() {
+        FreeformWindowManager.releaseMinimizedSlot(getFreeformId())
         freeformConfig.apply {
             inHangUpX = windowParams.x
             inHangUpY = windowParams.y
@@ -519,6 +658,21 @@ class FreeformWindow(
      * Called in system handler
      */
     fun toMinimizedIcon() {
+        toMinimizedIcon(FreeformWindowManager.acquireMinimizedSlot(getFreeformId()))
+    }
+
+    /**
+     * Moves a minimized icon to its dock slot after another icon was restored or closed.
+     */
+    fun repositionMinimizedIcon(slot: Int) {
+        handler.post {
+            if (freeformConfig.isHangUp) {
+                toMinimizedIcon(slot)
+            }
+        }
+    }
+
+    private fun toMinimizedIcon(slot: Int) {
         val icon = appIcon ?: runCatching { context.packageManager.getApplicationIcon(appConfig.packageName) }
             .getOrElse { err ->
                 Slog.e(TAG, "failed to load app icon: $err")
@@ -527,9 +681,10 @@ class FreeformWindow(
         val containerWidth = MINIMIZED_CONTAINER_WIDTH_DP.dpToPx(context).roundToInt()
         val containerHeight = MINIMIZED_CONTAINER_HEIGHT_DP.dpToPx(context).roundToInt()
         val peekOffset = MINIMIZED_PEEK_OFFSET_DP.dpToPx(context).roundToInt()
+        val dockGap = MINIMIZED_DOCK_GAP_DP.dpToPx(context).roundToInt()
+        val dockTopMargin = MINIMIZED_DOCK_TOP_MARGIN_DP.dpToPx(context).roundToInt()
         val displayWidth = getFreeformDisplayWidth()
         val displayHeight = getFreeformDisplayHeight()
-        val minX = -displayWidth / 2 + containerWidth / 2
         val maxX = displayWidth / 2 - containerWidth / 2
         val minY = -displayHeight / 2 + containerHeight / 2
         val maxY = displayHeight / 2 - containerHeight / 2
@@ -537,16 +692,9 @@ class FreeformWindow(
         windowParams.apply {
             width = containerWidth
             height = containerHeight
-            x = if (freeformConfig.inHangUpX != -1) {
-                freeformConfig.inHangUpX.coerceIn(minX, maxX + peekOffset)
-            } else {
-                maxX + peekOffset
-            }
-            y = if (freeformConfig.inHangUpY != -1) {
-                freeformConfig.inHangUpY.coerceIn(minY, maxY)
-            } else {
-                (-displayHeight / 2 * 0.7).roundToInt().coerceIn(minY, maxY)
-            }
+            x = maxX + peekOffset
+            // Stack minimized icons in a dock column instead of letting them overlap.
+            y = (minY + dockTopMargin + slot * (containerHeight + dockGap)).coerceIn(minY, maxY)
         }
         runCatching { updateWindowLayout() }
             .onFailure { Slog.e(TAG, "$it") }
@@ -573,8 +721,36 @@ class FreeformWindow(
     }
 
     /**
-     * Called in uiHandler
+     * Snaps the window flush to the nearest screen edges when it is dropped close to them.
      */
+    fun snapToNearestEdge() {
+        if (freeformConfig.isHangUp) return
+        val layoutWidth = freeformLayout.width.takeIf { it > 0 } ?: return
+        val layoutHeight = freeformLayout.height.takeIf { it > 0 } ?: return
+        val hostWidth = FreeformWindowManager.getHostWidth().takeIf { it > 0 }
+            ?: defaultDisplayWidth
+        val hostHeight = FreeformWindowManager.getHostHeight().takeIf { it > 0 }
+            ?: defaultDisplayHeight
+        val maxX = (hostWidth - layoutWidth).coerceAtLeast(0) / 2
+        val maxY = (hostHeight - layoutHeight).coerceAtLeast(0) / 2
+        val threshold = SNAP_THRESHOLD_DP.dpToPx(context)
+        val newX = when {
+            windowParams.x <= -maxX + threshold -> -maxX
+            windowParams.x >= maxX - threshold -> maxX
+            else -> windowParams.x
+        }
+        val newY = when {
+            windowParams.y <= -maxY + threshold -> -maxY
+            windowParams.y >= maxY - threshold -> maxY
+            else -> windowParams.y
+        }
+        if (newX != windowParams.x || newY != windowParams.y) {
+            windowParams.x = newX
+            windowParams.y = newY
+            updateWindowLayout()
+        }
+    }
+
     fun makeSureFreeformInScreen() {
         if (freeformConfig.isHangUp) return
         val (width, height) = constrainWidth(freeformRootView.layoutParams.width.toDouble())
@@ -642,6 +818,11 @@ class FreeformWindow(
         return "${appConfig.packageName},${appConfig.activityName},${appConfig.userId}"
     }
 
+    fun setCascadeOffset(x: Int, y: Int) {
+        cascadeOffsetX = x
+        cascadeOffsetY = y
+    }
+
     /**
      * Runs [action] on the thread that owns this window's views.
      */
@@ -663,8 +844,13 @@ class FreeformWindow(
     fun close() {
         dlog(TAG, "close()")
         workerHandler.post {
+            val taskId = freeformTaskStackListener?.taskId ?: -1
+            if (taskId == -1) {
+                removeView()
+                return@post
+            }
             runCatching {
-                SystemServiceHolder.activityTaskManager.removeTask(freeformTaskStackListener!!.taskId)
+                SystemServiceHolder.activityTaskManager.removeTask(taskId)
                 removeView()
             }.onFailure { exception ->
                 Slog.e(TAG, "removeTask failed: ", exception)
@@ -695,23 +881,34 @@ class FreeformWindow(
         shouldRemoveTask: Boolean = false,
         delayDisplayRelease: Boolean = false,
     ) {
+        if (!destroyed.compareAndSet(false, true)) return
         Slog.i(TAG, "destroy ${getFreeformId()}, displayId=$displayId callReason: $callReason")
         removeView(false)
         handler.removeCallbacks(destroyRunnable)
-        SystemServiceHolder.activityTaskManager.unregisterTaskStackListener(freeformTaskStackListener)
-        SystemServiceHolder.windowManager.removeRotationWatcher(rotationWatcher)
-        FreeformWindowManager.removeWindow(getFreeformId())
-        windowManagerInt.unregisterDisplaySecureContentListener(this)
+        handler.removeCallbacks(hideControlsRunnable)
+        if (taskStackListenerRegistered) {
+            SystemServiceHolder.activityTaskManager.unregisterTaskStackListener(freeformTaskStackListener)
+            taskStackListenerRegistered = false
+        }
+        if (rotationWatcherRegistered) {
+            SystemServiceHolder.windowManager.removeRotationWatcher(rotationWatcher)
+            rotationWatcherRegistered = false
+        }
+        FreeformWindowManager.releaseMinimizedSlot(getFreeformId())
+        FreeformWindowManager.removeWindow(this)
+        if (secureContentListenerRegistered) {
+            windowManagerInt.unregisterDisplaySecureContentListener(this)
+            secureContentListenerRegistered = false
+        }
         // A task moving to another display still hangs from this display's hierarchy until the
         // transition finishes, so let that settle before pulling the display out from under it.
         workerHandler.removeCallbacks(releaseDisplayRunnable)
         workerHandler.postDelayed(releaseDisplayRunnable,
             if (delayDisplayRelease) DISPLAY_RELEASE_DELAY_MS else 0)
-        freeformTaskStackListener!!.taskId.let {
-            if (it != -1 && shouldRemoveTask) {
-                Slog.i(TAG, "destroy: remove taskId $it again")
-                runCatching { SystemServiceHolder.activityTaskManager.removeTask(it) }
-            }
+        val taskId = freeformTaskStackListener?.taskId ?: -1
+        if (taskId != -1 && shouldRemoveTask) {
+            Slog.i(TAG, "destroy: remove taskId $taskId again")
+            runCatching { SystemServiceHolder.activityTaskManager.removeTask(taskId) }
         }
     }
 
@@ -719,7 +916,15 @@ class FreeformWindow(
         try {
             val pm = context.packageManager
             val ai = pm.getApplicationInfo(appConfig.packageName, 0)
-            appPackageName = pm.getApplicationLabel(ai).toString()
+            // Prefer the activity label: several activities of one app can share a package name.
+            val activityLabel = runCatching {
+                pm.getActivityInfo(
+                    ComponentName(appConfig.packageName, appConfig.activityName),
+                    0
+                ).loadLabel(pm).toString()
+            }.getOrNull()
+            appPackageName = activityLabel?.takeIf { it.isNotBlank() }
+                ?: pm.getApplicationLabel(ai).toString()
             appIcon = pm.getApplicationIcon(ai)
         } catch (e: Exception) {
             Slog.e(TAG, "Failed to retrieve app info: ${e.message}")

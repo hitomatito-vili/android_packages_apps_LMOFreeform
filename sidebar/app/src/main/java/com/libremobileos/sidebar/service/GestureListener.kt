@@ -14,6 +14,9 @@ class GestureListener(private val callback: Callback) : MGestureManager.MGesture
     private var initialTouchX = 0.0f
     private var initialTouchY = 0.0f
     private var isLongPress = false
+    // A long-press drag ends with an ACTION_UP that the GestureDetector can report as a fling.
+    // Consume that fling so releasing a dragged handle never opens the sidebar.
+    private var suppressNextFling = false
     private val longPressHandler = Handler(Looper.getMainLooper())
     private val longPressRunnable = Runnable {
         isLongPress = true
@@ -30,6 +33,10 @@ class GestureListener(private val callback: Callback) : MGestureManager.MGesture
         endEvent: MotionEvent?,
         velocity: Float
     ): Boolean {
+        if (suppressNextFling) {
+            suppressNextFling = false
+            return true
+        }
         if (null != gestureEvent) {
             if (gestureEvent == MGestureManager.GestureEvent.SINGLE_GINGER_LEFT_SLIP || gestureEvent == MGestureManager.GestureEvent.SINGLE_GINGER_RIGHT_SLIP) {
                 callback.onSwipeToOpen()
@@ -57,6 +64,7 @@ class GestureListener(private val callback: Callback) : MGestureManager.MGesture
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (isLongPress) suppressNextFling = true
                 longPressHandler.removeCallbacks(longPressRunnable)
                 isLongPress = false
                 callback.endMoveSideline()

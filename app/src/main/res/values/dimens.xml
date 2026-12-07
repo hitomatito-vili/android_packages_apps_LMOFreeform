@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <dimen name="top_bar_height">40dp</dimen>
+    <dimen name="top_bar_height">36dp</dimen>
     <dimen name="resize_handle_size">32dp</dimen>
-    <dimen name="window_action_size">40dp</dimen>
-    <dimen name="window_action_padding">10dp</dimen>
+    <dimen name="window_action_size">36dp</dimen>
+    <dimen name="window_action_padding">8dp</dimen>
     <dimen name="window_corner_radius">20dp</dimen>
 
     <dimen name="minimized_icon_size">56dp</dimen>

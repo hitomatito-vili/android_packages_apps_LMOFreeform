@@ -4,7 +4,9 @@ import static com.libremobileos.freeform.server.util.Debug.dlog;
 
 import android.app.PendingIntent;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
 import android.os.Handler;
 import android.view.Gravity;
 import android.view.View;
@@ -16,12 +18,20 @@ import android.widget.FrameLayout;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class FreeformWindowManager {
     private static final HashMap<String, FreeformWindow> freeformWindows = new HashMap<>(1);
+    // Last on-screen position per app, so reopening a window restores where the user left it.
+    // Written from the binder thread (addWindow) and the UI thread (detachWindowView).
+    private static final ConcurrentHashMap<String, Point> savedPositions = new ConcurrentHashMap<>();
     private static final ArrayList<FreeformWindow> attachedWindows = new ArrayList<>();
+    // Order of minimized windows, used to stack their icons instead of letting them overlap.
+    private static final ArrayList<String> minimizedOrder = new ArrayList<>();
     private static final String TAG = "FreeformWindowManager";
+    private static final int CASCADE_OFFSET_DP = 24;
+    private static final int CASCADE_STEPS = 5;
     private static final int HOST_FLAGS =
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                     | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -32,6 +42,8 @@ public class FreeformWindowManager {
     private static WindowManager windowManager;
     private static FreeformWindowHost hostView;
     private static WindowManager.LayoutParams hostParams;
+    // Positions survive system_server restarts; the in-memory map avoids repeated disk reads.
+    private static SharedPreferences positionPrefs;
 
     public static void addWindow(
             Handler handler, Context context,
@@ -40,21 +52,123 @@ public class FreeformWindowManager {
         AppConfig appConfig = new AppConfig(packageName, activityName, pendingIntent, userId, taskId);
         FreeformConfig freeformConfig = new FreeformConfig(width, height, densityDpi);
         FreeformWindow window = new FreeformWindow(handler, context, appConfig, freeformConfig);
+        ensurePositionPrefs(context);
+        String storedPosition = positionPrefs.getString(window.getFreeformId(), null);
+        if (storedPosition != null && !savedPositions.containsKey(window.getFreeformId())) {
+            String[] parts = storedPosition.split(",");
+            if (parts.length == 2) {
+                try {
+                    savedPositions.put(window.getFreeformId(), new Point(
+                            Integer.parseInt(parts[0]), Integer.parseInt(parts[1])));
+                } catch (NumberFormatException ignored) {
+                    // Corrupted entry: fall back to the cascade position.
+                }
+            }
+        }
+        Point savedPosition = savedPositions.get(window.getFreeformId());
+        if (savedPosition != null) {
+            window.setCascadeOffset(savedPosition.x, savedPosition.y);
+        } else {
+            int cascadeIndex;
+            synchronized (freeformWindows) {
+                cascadeIndex = freeformWindows.size() % CASCADE_STEPS;
+            }
+            int cascadeOffset = Math.round(CASCADE_OFFSET_DP
+                    * context.getResources().getDisplayMetrics().density) * cascadeIndex;
+            window.setCascadeOffset(cascadeOffset, cascadeOffset);
+        }
         dlog(TAG, "addWindow: " + packageName + "/" + activityName + ", freeformId=" + window.getFreeformId()
                 + ", existing freeformWindows=" + freeformWindows);
-        FreeformWindow oldWindow = freeformWindows.get(window.getFreeformId());
+        // Replace atomically: the old window must not evict the new one from the map when it dies.
+        FreeformWindow oldWindow;
+        synchronized (freeformWindows) {
+            oldWindow = freeformWindows.put(window.getFreeformId(), window);
+        }
         if (oldWindow != null) {
             oldWindow.close();
-            oldWindow.destroy("addWindow", false);
         }
-        freeformWindows.put(window.getFreeformId(), window);
+    }
+
+    /**
+     * Removes {@code window} only if it is still the window registered for its id.
+     */
+    public static void removeWindow(FreeformWindow window) {
+        synchronized (freeformWindows) {
+            freeformWindows.remove(window.getFreeformId(), window);
+        }
+    }
+
+    public static java.util.List<String> getFreeformIds() {
+        synchronized (freeformWindows) {
+            return new ArrayList<>(freeformWindows.keySet());
+        }
+    }
+
+    public static void bringToFront(String freeformId) {
+        FreeformWindow window;
+        synchronized (freeformWindows) {
+            window = freeformWindows.get(freeformId);
+        }
+        if (window != null) {
+            window.bringToFrontFromBinder();
+        }
+    }
+
+    public static void minimizeWindow(String freeformId) {
+        FreeformWindow window;
+        synchronized (freeformWindows) {
+            window = freeformWindows.get(freeformId);
+        }
+        if (window != null) {
+            window.minimizeFromBinder();
+        }
+    }
+
+    public static boolean isMinimized(String freeformId) {
+        FreeformWindow window;
+        synchronized (freeformWindows) {
+            window = freeformWindows.get(freeformId);
+        }
+        return window != null && window.isMinimized();
+    }
+
+    /**
+     * Slot occupied by a minimized window. Slots are reused so icons stack instead of overlapping.
+     */
+    public static synchronized int acquireMinimizedSlot(String freeformId) {
+        int index = minimizedOrder.indexOf(freeformId);
+        if (index < 0) {
+            minimizedOrder.add(freeformId);
+            index = minimizedOrder.size() - 1;
+        }
+        return index;
+    }
+
+    public static synchronized void releaseMinimizedSlot(String freeformId) {
+        int index = minimizedOrder.indexOf(freeformId);
+        if (index < 0) {
+            return;
+        }
+        minimizedOrder.remove(index);
+        for (int i = index; i < minimizedOrder.size(); i++) {
+            FreeformWindow window;
+            synchronized (freeformWindows) {
+                window = freeformWindows.get(minimizedOrder.get(i));
+            }
+            if (window != null) {
+                window.repositionMinimizedIcon(i);
+            }
+        }
     }
 
     /**
      * @param freeformId packageName,activityName,userId
      */
     public static void removeWindow(String freeformId, Boolean close) {
-        FreeformWindow removedWindow = freeformWindows.remove(freeformId);
+        FreeformWindow removedWindow;
+        synchronized (freeformWindows) {
+            removedWindow = freeformWindows.remove(freeformId);
+        }
         if (close && removedWindow != null)
             removedWindow.close();
     }
@@ -164,6 +278,16 @@ public class FreeformWindowManager {
     }
 
     public static void detachWindowView(FreeformWindow window) {
+        // Remember the last real position; a minimized window stores the icon position instead.
+        if (!window.getFreeformConfig().isHangUp()) {
+            WindowManager.LayoutParams params = window.getWindowParams();
+            savedPositions.put(window.getFreeformId(), new Point(params.x, params.y));
+            if (positionPrefs != null) {
+                positionPrefs.edit()
+                        .putString(window.getFreeformId(), params.x + "," + params.y)
+                        .apply();
+            }
+        }
         final FreeformWindowHost detachedHost;
         final WindowManager detachedWindowManager;
         final boolean removeHost;
@@ -197,6 +321,13 @@ public class FreeformWindowManager {
             updateHostSecureFlag();
             hostView.requestLayout();
             hostView.invalidate();
+        }
+    }
+
+    private static synchronized void ensurePositionPrefs(Context context) {
+        if (positionPrefs == null) {
+            positionPrefs = context.getSharedPreferences(
+                    "freeform_window_positions", Context.MODE_PRIVATE);
         }
     }
 

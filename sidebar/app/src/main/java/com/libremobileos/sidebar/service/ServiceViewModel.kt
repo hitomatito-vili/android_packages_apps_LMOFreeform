@@ -6,6 +6,7 @@ import android.app.prediction.AppPredictionManager
 import android.app.prediction.AppPredictor
 import android.app.prediction.AppTarget
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.Intent.ACTION_PROFILE_AVAILABLE
@@ -15,10 +16,12 @@ import android.content.SharedPreferences
 import android.content.SharedPreferences.OnSharedPreferenceChangeListener
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Handler
 import android.os.HandlerExecutor
 import android.os.UserHandle
 import android.os.UserManager
+import android.provider.Settings
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -29,12 +32,13 @@ import com.libremobileos.sidebar.room.DatabaseRepository
 import com.libremobileos.sidebar.room.SidebarAppsEntity
 import com.libremobileos.sidebar.ui.sidebar.SidebarSettingsActivity
 import com.libremobileos.sidebar.utils.Logger
-import com.libremobileos.sidebar.utils.contains
 import com.libremobileos.sidebar.utils.getBadgedIcon
 import com.libremobileos.sidebar.utils.getInfo
 import com.libremobileos.sidebar.utils.isResizeableActivity
 import com.libremobileos.sidebar.utils.isSidebarUserAllowed
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +46,24 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Sidebar content split so the panel can render pinned and suggested apps as separate sections.
+ */
+data class SidebarApps(
+    val pinned: List<AppInfo> = emptyList(),
+    val suggested: List<AppInfo> = emptyList(),
+)
+
+/**
+ * A freeform window that is currently open, resolved to a launchable app entry.
+ */
+data class RunningWindow(
+    val freeformId: String,
+    val appInfo: AppInfo,
+    val isMinimized: Boolean = false,
+)
 
 /**
  * @author KindBrave
@@ -52,11 +74,23 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
 
     private val repository = DatabaseRepository(application)
 
-    val sidebarAppListFlow: StateFlow<List<AppInfo>>
-        get() = _sidebarAppList.asStateFlow()
-    private val _sidebarAppList = MutableStateFlow<List<AppInfo>>(emptyList())
+    val sidebarAppsFlow: StateFlow<SidebarApps>
+        get() = _sidebarApps.asStateFlow()
+    private val _sidebarApps = MutableStateFlow(SidebarApps())
 
     private val predictedAppList = MutableStateFlow<List<AppInfo>>(emptyList())
+    // Bumped when a user profile becomes available/unavailable so the DB flow re-emits.
+    private val profileGeneration = MutableStateFlow(0)
+
+    val runningWindowsFlow: StateFlow<List<RunningWindow>>
+        get() = _runningWindows.asStateFlow()
+    private val _runningWindows = MutableStateFlow<List<RunningWindow>>(emptyList())
+    // One-shot window actions must survive the panel closing (which cancels viewModelScope children).
+    private val actionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Polling interval for window list refresh, adjustable by the UI (collapsed = slower).
+    var pollingIntervalMs: Long = 2_000L
+        private set
 
     private val appContext = application.applicationContext
     private val launcherApps = application.getSystemService(Context.LAUNCHER_APPS_SERVICE)!! as LauncherApps
@@ -90,9 +124,10 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
     private val launcherAppsCallback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
             logger.d("onPackageRemoved: $packageName")
-            _sidebarAppList.value.getInfo(packageName, user)?.let {
-                repository.deleteSidebarApp(it.packageName, it.activityName, it.userId)
-            }
+            (_sidebarApps.value.pinned + _sidebarApps.value.suggested)
+                .getInfo(packageName, user)?.let {
+                    repository.deleteSidebarApp(it.packageName, it.activityName, it.userId)
+                }
         }
 
         override fun onPackageAdded(packageName: String, user: UserHandle) {
@@ -164,27 +199,11 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
     private val userProfileReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val user: UserHandle = intent.getParcelableExtra(Intent.EXTRA_USER) ?: return
-            val userId = user.identifier
             logger.d("userProfileReceiver received ${intent.action} $user")
             when (intent.action) {
-                ACTION_PROFILE_AVAILABLE -> {
-                    val sidebarApps = repository.getAllSidebarWithoutLiveData() ?: return
-                    val newApps = sidebarApps
-                        .filter { it.userId == userId }
-                        .mapNotNull { entity ->
-                            runCatching { entity.toAppInfo() }
-                                .onFailure { e ->
-                                    logger.e("failed to add entity $entity: $e" )
-                                }
-                                .getOrNull()
-                        }
-                    logger.d("userProfileReceiver added apps: $newApps")
-                    // add them at the top
-                    _sidebarAppList.value = newApps + _sidebarAppList.value
-                }
-                ACTION_PROFILE_UNAVAILABLE -> {
-                    _sidebarAppList.value = _sidebarAppList.value
-                        .filter { it.userId != userId }
+                ACTION_PROFILE_AVAILABLE, ACTION_PROFILE_UNAVAILABLE -> {
+                    // Re-run the DB/prediction combine; apps of unavailable users are filtered there.
+                    profileGeneration.value++
                 }
             }
         }
@@ -235,7 +254,12 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
 
     fun destroy() {
         logger.d("destroy")
+        actionScope.cancel()
         runCatching { viewModelScope.cancel() }
+    }
+
+    fun setPollingInterval(intervalMs: Long) {
+        pollingIntervalMs = intervalMs.coerceIn(500, 10_000)
     }
 
     fun openSidebarSettings() {
@@ -244,6 +268,91 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         )
+    }
+
+    fun pinApp(appInfo: AppInfo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.insertSidebarApp(appInfo.packageName, appInfo.activityName, appInfo.userId)
+        }
+    }
+
+    fun unpinApp(appInfo: AppInfo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.deleteSidebarApp(appInfo.packageName, appInfo.activityName, appInfo.userId)
+        }
+    }
+
+    fun openAppInfo(appInfo: AppInfo) {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            .setData(Uri.parse("package:${appInfo.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { appContext.startActivity(intent) }
+            .onFailure { logger.e("openAppInfo failed for ${appInfo.packageName}", it) }
+    }
+
+    suspend fun refreshRunningWindows() = withContext(Dispatchers.IO) {
+        _runningWindows.value = FreeformWindowsClient.getOpenWindowIds()
+            .mapNotNull { resolveRunningWindow(it) }
+    }
+
+    fun bringRunningWindowToFront(window: RunningWindow) {
+        actionScope.launch {
+            FreeformWindowsClient.bringToFront(window.freeformId)
+            _runningWindows.value = FreeformWindowsClient.getOpenWindowIds()
+                .mapNotNull { resolveRunningWindow(it) }
+        }
+    }
+
+    fun minimizeRunningWindow(window: RunningWindow) {
+        actionScope.launch {
+            FreeformWindowsClient.minimize(window.freeformId)
+            _runningWindows.value = FreeformWindowsClient.getOpenWindowIds()
+                .mapNotNull { resolveRunningWindow(it) }
+        }
+    }
+
+    fun closeRunningWindow(window: RunningWindow) {
+        actionScope.launch {
+            FreeformWindowsClient.close(window.freeformId)
+            _runningWindows.value = FreeformWindowsClient.getOpenWindowIds()
+                .mapNotNull { resolveRunningWindow(it) }
+        }
+    }
+
+    fun closeAllRunningWindows() {
+        actionScope.launch {
+            val ids = FreeformWindowsClient.getOpenWindowIds()
+            ids.forEach { FreeformWindowsClient.close(it) }
+            _runningWindows.value = emptyList()
+        }
+    }
+
+    private fun resolveRunningWindow(freeformId: String): RunningWindow? {
+        val parts = freeformId.split(",", limit = 3)
+        if (parts.size != 3) {
+            logger.w("malformed freeformId: $freeformId")
+            return null
+        }
+        val packageName = parts[0]
+        val activityName = parts[1]
+        val userId = parts[2].toIntOrNull() ?: 0
+        return runCatching {
+            val pm = application.packageManager
+            val info = pm.getActivityInfo(ComponentName(packageName, activityName), 0)
+            RunningWindow(
+                freeformId = freeformId,
+                appInfo = AppInfo(
+                    label = info.loadLabel(pm).toString(),
+                    icon = info.loadIcon(pm),
+                    packageName = packageName,
+                    activityName = activityName,
+                    userId = userId,
+                ),
+                isMinimized = FreeformWindowsClient.isMinimized(freeformId),
+            )
+        }.onFailure {
+            logger.w("failed to resolve $freeformId: $it")
+        }.getOrNull()
     }
 
     private fun registerAppPredictionCallback() {
@@ -281,33 +390,30 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
 
     private fun initSidebarAppList() {
         viewModelScope.launch(Dispatchers.IO) {
-            repository.getAllSidebarAppsByFlow()
-                .combine(predictedAppList) { sidebarApps, predictedApps ->
-                    mutableListOf<AppInfo>().apply {
-                        logger.d("initSidebarAppList: sidebarApps=$sidebarApps predictedApps=$predictedApps")
-                        // first add the pinned apps
-                        sidebarApps?.forEach { entity ->
-                            if (!userManager.isSidebarUserAllowed(entity.userId)) {
-                                logger.w("initSidebarAppList: userid not allowed: $entity")
-                                return@forEach
-                            }
-                            runCatching {
-                                add(entity.toAppInfo())
-                            }.onFailure { e ->
-                                logger.w("initSidebarAppList: removing $entity: $e")
-                                repository.deleteSidebarApp(entity.packageName, entity.activityName, entity.userId)
-                            }
-                        }
-                        // then the predicted apps
-                        addAll(
-                            predictedApps.filter { sidebarApps?.contains(it)?.not() ?: true }
-                        )
+            combine(
+                repository.getAllSidebarAppsByFlow(),
+                predictedAppList,
+                profileGeneration,
+            ) { sidebarApps, predictedApps, _ ->
+                val pinned = sidebarApps.orEmpty().mapNotNull { entity ->
+                    if (!userManager.isSidebarUserAllowed(entity.userId)) {
+                        logger.w("initSidebarAppList: userid not allowed: $entity")
+                        return@mapNotNull null
                     }
+                    runCatching {
+                        entity.toAppInfo()
+                    }.onFailure { e ->
+                        logger.w("initSidebarAppList: removing $entity: $e")
+                        repository.deleteSidebarApp(entity.packageName, entity.activityName, entity.userId)
+                    }.getOrNull()
                 }
-                .collect { sidebarAppList ->
-                    logger.d("initSidebarAppList: combinedList=$sidebarAppList")
-                    _sidebarAppList.value = sidebarAppList.toList()
-                }
+                // Suggested apps must not repeat anything already pinned.
+                val suggested = predictedApps.filter { predicted -> pinned.none { it == predicted } }
+                SidebarApps(pinned = pinned, suggested = suggested)
+            }.collect { apps ->
+                logger.d("initSidebarAppList: pinned=${apps.pinned} suggested=${apps.suggested}")
+                _sidebarApps.value = apps
+            }
         }
     }
 

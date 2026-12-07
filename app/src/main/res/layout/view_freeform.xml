@@ -66,21 +66,21 @@
                 android:src="@drawable/ic_arrow_back"
                 android:tag="arrowBack"
                 app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toStartOf="@id/pinView"
+                app:layout_constraintEnd_toStartOf="@id/minimizeView"
                 app:layout_constraintTop_toTopOf="parent" />
 
             <ImageView
-                android:id="@+id/pinView"
+                android:id="@+id/minimizeView"
                 android:layout_width="@dimen/window_action_size"
                 android:layout_height="@dimen/window_action_size"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
-                android:contentDescription="@string/freeform_action_pin"
+                android:contentDescription="@string/freeform_action_minimize"
                 android:focusable="false"
                 android:padding="@dimen/window_action_padding"
                 android:scaleType="centerInside"
-                android:src="@drawable/ic_pin"
-                android:tag="pinView"
+                android:src="@drawable/ic_minimize"
+                android:tag="minimizeView"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toStartOf="@id/maximizeView"
                 app:layout_constraintTop_toTopOf="parent" />
@@ -98,21 +98,21 @@
                 android:src="@drawable/ic_maximize"
                 android:tag="maximizeView"
                 app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toStartOf="@id/minimizeView"
+                app:layout_constraintEnd_toStartOf="@id/closeView"
                 app:layout_constraintTop_toTopOf="parent" />
 
             <ImageView
-                android:id="@+id/minimizeView"
+                android:id="@+id/closeView"
                 android:layout_width="@dimen/window_action_size"
                 android:layout_height="@dimen/window_action_size"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
-                android:contentDescription="@string/freeform_action_minimize"
+                android:contentDescription="@string/freeform_action_close"
                 android:focusable="false"
                 android:padding="@dimen/window_action_padding"
                 android:scaleType="centerInside"
-                android:src="@drawable/ic_minimize"
-                android:tag="minimizeView"
+                android:src="@drawable/ic_close"
+                android:tag="closeView"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />

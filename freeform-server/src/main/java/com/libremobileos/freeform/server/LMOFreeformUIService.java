@@ -127,4 +127,36 @@ public class LMOFreeformUIService extends ILMOFreeformUIService.Stub {
         // need inputManager is not null
         return lmoFreeformService.isRunning();
     }
+
+    @Override
+    public java.util.List<String> getFreeformIds() {
+        if (Binder.getCallingUid() != SYSTEM_UID) {
+            throw new SecurityException("Caller must be system");
+        }
+        return FreeformWindowManager.getFreeformIds();
+    }
+
+    @Override
+    public void bringFreeformToFront(String freeformId) {
+        if (Binder.getCallingUid() != SYSTEM_UID) {
+            throw new SecurityException("Caller must be system");
+        }
+        FreeformWindowManager.bringToFront(freeformId);
+    }
+
+    @Override
+    public void minimizeFreeform(String freeformId) {
+        if (Binder.getCallingUid() != SYSTEM_UID) {
+            throw new SecurityException("Caller must be system");
+        }
+        FreeformWindowManager.minimizeWindow(freeformId);
+    }
+
+    @Override
+    public boolean isFreeformMinimized(String freeformId) {
+        if (Binder.getCallingUid() != SYSTEM_UID) {
+            throw new SecurityException("Caller must be system");
+        }
+        return FreeformWindowManager.isMinimized(freeformId);
+    }
 }

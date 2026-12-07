@@ -34,6 +34,7 @@ class MoveTouchListener(
                 startY = event.rawY
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                window.snapToNearestEdge()
                 window.makeSureFreeformInScreen()
             }
         }
@@ -41,7 +42,7 @@ class MoveTouchListener(
     }
 }
 
-class LeftViewClickListener(private val window: FreeformWindow) : View.OnClickListener {
+class CloseClickListener(private val window: FreeformWindow) : View.OnClickListener {
     override fun onClick(v: View) {
         window.bringToFront()
         window.close()
@@ -73,13 +74,12 @@ class MaximizeClickListener(private val window: FreeformWindow): View.OnClickLis
 }
 
 /**
- * Pin freeform
+ * Minimize the freeform window to its floating icon.
  */
-class PinClickListener(private val window: FreeformWindow): View.OnClickListener {
+class MinimizeClickListener(private val window: FreeformWindow): View.OnClickListener {
     override fun onClick(v: View) {
         window.bringToFront()
         window.postOnHandler {
-            // hangup
             handleHangUp()
         }
     }
