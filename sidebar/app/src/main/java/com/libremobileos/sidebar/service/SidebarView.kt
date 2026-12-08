@@ -99,6 +99,22 @@ class SidebarView(
                 return super.dispatchKeyEvent(event)
             }
 
+            private var hasEverHadFocus = false
+
+            override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+                super.onWindowFocusChanged(hasWindowFocus)
+                if (hasWindowFocus) {
+                    hasEverHadFocus = true
+                    return
+                }
+                // Outside touches pass through (NOT_TOUCH_MODAL); losing focus means the
+                // user interacted outside the panel, so dismiss without a full-screen scrim.
+                if (hasEverHadFocus && isShowing && !isRemoved) {
+                    logger.d("window focus lost, dismissing sidebar")
+                    removeView()
+                }
+            }
+
             @Composable
             override fun Content() {
                 SidebarTheme {
@@ -106,7 +122,6 @@ class SidebarView(
                         viewModel = viewModel,
                         launchApp = { launchAppInFreeform(it) },
                         closeSidebar = { removeView() },
-                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
@@ -139,10 +154,13 @@ class SidebarView(
 
         layoutParams.apply {
             type = LayoutParams.TYPE_APPLICATION_OVERLAY
-            width = LayoutParams.MATCH_PARENT
-            height = LayoutParams.MATCH_PARENT
-            gravity = if (side > 0) Gravity.RIGHT or Gravity.TOP else Gravity.LEFT or Gravity.TOP
-            flags = LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            width = LayoutParams.WRAP_CONTENT
+            height = LayoutParams.WRAP_CONTENT
+            gravity = if (side > 0) Gravity.END or Gravity.TOP else Gravity.START or Gravity.TOP
+            // NOT_TOUCH_MODAL: touches outside the panel pass through to apps behind it.
+            // The panel itself stays focusable so Back dismisses it; focus loss also dismisses.
+            flags = LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     LayoutParams.FLAG_HARDWARE_ACCELERATED
             privateFlags = LayoutParams.PRIVATE_FLAG_TRUSTED_OVERLAY or
                     LayoutParams.PRIVATE_FLAG_SYSTEM_APPLICATION_OVERLAY

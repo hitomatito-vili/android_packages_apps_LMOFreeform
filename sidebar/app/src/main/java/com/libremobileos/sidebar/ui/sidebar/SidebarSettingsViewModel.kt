@@ -28,6 +28,7 @@ import com.libremobileos.sidebar.utils.contains
 import com.libremobileos.sidebar.utils.getSidebarFilteredUsers
 import com.libremobileos.sidebar.utils.isResizeableActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +48,7 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
         get() = _appList.asStateFlow()
     private val _appList = MutableStateFlow<List<SidebarAppInfo>>(emptyList())
     private val appComparator = AppComparator()
+    private var initJob: Job? = null
 
     val isEnabled = UserHandle.myUserId() == 0
     private val appContext = application.applicationContext
@@ -57,7 +59,6 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
     private val userProfileReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             logger.d("userProfileReceiver received ${intent.action}")
-            allAppList.clear()
             initAllAppList()
         }
     }
@@ -98,11 +99,15 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
             .apply()
 
     fun addSidebarApp(appInfo: SidebarAppInfo) {
-        repository.insertSidebarApp(appInfo.packageName, appInfo.activityName, appInfo.userId)
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.insertSidebarApp(appInfo.packageName, appInfo.activityName, appInfo.userId)
+        }
     }
 
     fun deleteSidebarApp(appInfo: SidebarAppInfo) {
-        repository.deleteSidebarApp(appInfo.packageName, appInfo.activityName, appInfo.userId)
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.deleteSidebarApp(appInfo.packageName, appInfo.activityName, appInfo.userId)
+        }
     }
 
     fun getPredictedAppsEnabled(): Boolean =
@@ -144,7 +149,9 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
     }
 
     private fun initAllAppList() {
-        viewModelScope.launch(Dispatchers.IO) {
+        initJob?.cancel()
+        initJob = viewModelScope.launch(Dispatchers.IO) {
+            val loaded = ArrayList<SidebarAppInfo>()
             userManager.getSidebarFilteredUsers().forEach { userInfo ->
                 logger.d("initAllAppList for user $userInfo")
                 val list = launcherApps.getActivityList(null, userInfo.userHandle)
@@ -156,7 +163,7 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
                         logger.d("activity not resizeable, skipped $component")
                         return@forEach
                     }
-                    allAppList.add(
+                    loaded.add(
                         SidebarAppInfo(
                             "${info.label}${userInfo.suffix}",
                             info.getBadgedIcon(0),
@@ -173,9 +180,11 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
                 }
             }
 
-            Collections.sort(allAppList, appComparator)
-            _appList.value = allAppList.toList()
-            logger.d("emitted allAppList: $allAppList")
+            Collections.sort(loaded, appComparator)
+            allAppList.clear()
+            allAppList.addAll(loaded)
+            _appList.value = loaded.toList()
+            logger.d("emitted allAppList: ${loaded.size} items")
         }
     }
 

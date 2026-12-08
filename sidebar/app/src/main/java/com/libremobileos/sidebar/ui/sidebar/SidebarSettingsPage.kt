@@ -67,7 +67,7 @@ fun SidebarSettingsPage(viewModel: SidebarSettingsViewModel) {
                 }) {
                     Icon(
                         imageVector = Icons.Default.Settings,
-                        contentDescription = "Sidebar customization",
+                        contentDescription = stringResource(R.string.sidebar_customization_title),
                     )
                 }
             },
@@ -80,11 +80,16 @@ fun SidebarSettingsPage(viewModel: SidebarSettingsViewModel) {
                     override val onCheckedChange: (Boolean) -> Unit = {
                         mainChecked.value = it
                         viewModel.setSidebarEnabled(it)
-                        val intent = Intent(context, SidebarMonitorService::class.java)
-                        if (it || viewModel.getAutoEnableSelectedAppsEnabled()) {
-                            context.startService(intent)
+                        val sidebarIntent = Intent(context, com.libremobileos.sidebar.service.SidebarService::class.java)
+                        val monitorIntent = Intent(context, SidebarMonitorService::class.java)
+                        val autoEnableEnabled = viewModel.getAutoEnableSelectedAppsEnabled()
+                        if (it || autoEnableEnabled) {
+                            context.startService(sidebarIntent)
+                        }
+                        if (it || autoEnableEnabled) {
+                            context.startService(monitorIntent)
                         } else {
-                            context.stopService(intent)
+                            context.stopService(monitorIntent)
                         }
                     }
                 })
@@ -100,11 +105,13 @@ fun SidebarSettingsPage(viewModel: SidebarSettingsViewModel) {
                         override val onCheckedChange: (Boolean) -> Unit = {
                             autoEnableChecked.value = it
                             viewModel.setAutoEnableSelectedAppsEnabled(it)
-                            val intent = Intent(context, SidebarMonitorService::class.java)
+                            val sidebarIntent = Intent(context, com.libremobileos.sidebar.service.SidebarService::class.java)
+                            val monitorIntent = Intent(context, SidebarMonitorService::class.java)
                             if (it || mainChecked.value) {
-                                context.startService(intent)
+                                context.startService(sidebarIntent)
+                                context.startService(monitorIntent)
                             } else {
-                                context.stopService(intent)
+                                context.stopService(monitorIntent)
                             }
                         }
                     }

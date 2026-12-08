@@ -49,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,14 +80,13 @@ fun SidebarComposeView(
     viewModel: ServiceViewModel,
     launchApp: (AppInfo) -> Unit,
     closeSidebar: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val sharedPrefs = remember {
         context.getSharedPreferences(SidebarApplication.CONFIG, android.content.Context.MODE_PRIVATE)
     }
     val appearance = rememberSidebarAppearance(sharedPrefs)
-    val side = remember { sharedPrefs.getInt(SidebarService.SIDELINE_POSITION_X, 1) }
+    val side = rememberSidebarSide(sharedPrefs)
     val apps by viewModel.sidebarAppsFlow.collectAsState()
     val runningWindows by viewModel.runningWindowsFlow.collectAsState()
 
@@ -109,10 +109,10 @@ fun SidebarComposeView(
         panelVisible = true
     }
 
-    // Polling adaptativo: más lento cuando el rail está colapsado.
+    // Refresh open windows only while the expanded panel is visible.
     LaunchedEffect(isExpanded) {
-        val interval = if (isExpanded) 2_000L else 5_000L
-        viewModel.setPollingInterval(interval)
+        if (!isExpanded) return@LaunchedEffect
+        viewModel.setPollingInterval(2_000L)
         while (true) {
             viewModel.refreshRunningWindows()
             delay(viewModel.pollingIntervalMs)
@@ -127,37 +127,18 @@ fun SidebarComposeView(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        // Scrim muy sutil: cierra el sidebar al tocar fuera del panel.
-        AnimatedVisibility(
-            visible = panelVisible,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(180)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.06f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = animatedClose,
-                    )
-            )
-        }
-        // Panel deslizante desde el borde (estilo HyperOS).
-        AnimatedVisibility(
-            visible = panelVisible,
-            modifier = Modifier.align(if (side > 0) Alignment.TopEnd else Alignment.TopStart),
-            enter = slideInHorizontally(
-                animationSpec = tween(250, easing = FastOutSlowInEasing),
-                initialOffsetX = { fullWidth -> if (side > 0) fullWidth else -fullWidth },
-            ) + fadeIn(tween(200)),
-            exit = slideOutHorizontally(
-                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                targetOffsetX = { fullWidth -> if (side > 0) fullWidth else -fullWidth },
-            ) + fadeOut(tween(180)),
-        ) {
+    // Panel deslizante desde el borde (estilo HyperOS). Sin ventana/scrim a pantalla completa.
+    AnimatedVisibility(
+        visible = panelVisible,
+        enter = slideInHorizontally(
+            animationSpec = tween(250, easing = FastOutSlowInEasing),
+            initialOffsetX = { fullWidth -> if (side > 0) fullWidth else -fullWidth },
+        ) + fadeIn(tween(200)),
+        exit = slideOutHorizontally(
+            animationSpec = tween(220, easing = FastOutSlowInEasing),
+            targetOffsetX = { fullWidth -> if (side > 0) fullWidth else -fullWidth },
+        ) + fadeOut(tween(180)),
+    ) {
             val panelShape = RoundedCornerShape(appearance.cornerRadius.dp)
             Card(
                 colors = CardDefaults.cardColors(
@@ -371,32 +352,83 @@ fun SidebarComposeView(
                                         )
                                     }
                                 }
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Settings,
-                                    contentDescription = stringResource(R.string.sidebar_open_settings),
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                )
+                                Box(
                                     modifier = Modifier
-                                        .size(24.dp)
+                                        .fillMaxWidth()
+                                        .clickable { launchApp(viewModel.allAppActivity) }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Image(
+                                        painter = rememberDrawablePainter(viewModel.allAppActivity.icon),
+                                        contentDescription = stringResource(R.string.sidebar_all_apps),
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
                                         .clickable {
                                             viewModel.openSidebarSettings()
                                             animatedClose()
-                                        },
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                        }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = stringResource(R.string.sidebar_open_settings),
+                                        modifier = Modifier.size(24.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { launchApp(viewModel.allAppActivity) }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Image(
+                                        painter = rememberDrawablePainter(viewModel.allAppActivity.icon),
+                                        contentDescription = stringResource(R.string.sidebar_all_apps),
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = stringResource(R.string.sidebar_open_settings),
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clickable {
+                                                viewModel.openSidebarSettings()
+                                                animatedClose()
+                                            },
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -674,4 +706,19 @@ private fun rememberSidebarAppearance(prefs: SharedPreferences): SidebarAppearan
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     return appearance
+}
+
+@Composable
+private fun rememberSidebarSide(prefs: SharedPreferences): Int {
+    var side by remember { mutableIntStateOf(prefs.getInt(SidebarService.SIDELINE_POSITION_X, 1)) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == SidebarService.SIDELINE_POSITION_X) {
+                side = prefs.getInt(SidebarService.SIDELINE_POSITION_X, 1)
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return side
 }

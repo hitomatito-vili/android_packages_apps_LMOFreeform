@@ -49,7 +49,7 @@ fun SidebarPerAppConfigScreen(onBack: () -> Unit = {}) {
     val context = LocalContext.current
     val sharedPrefs = context.getSharedPreferences(SidebarApplication.CONFIG, Context.MODE_PRIVATE)
     
-    var apps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
+    var apps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     
     LaunchedEffect(Unit) {
@@ -100,11 +100,11 @@ fun SidebarPerAppConfigScreen(onBack: () -> Unit = {}) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        label = { Text("Search apps") },
+                        label = { Text(stringResource(R.string.sidebar_search_apps)) },
                         leadingIcon = {
                             Icon(
                                 Icons.Default.Search,
-                                contentDescription = "Search"
+                                contentDescription = stringResource(R.string.sidebar_search_apps)
                             )
                         },
                         trailingIcon = if (searchQuery.isNotEmpty()) {
@@ -112,7 +112,7 @@ fun SidebarPerAppConfigScreen(onBack: () -> Unit = {}) {
                                 IconButton(onClick = { searchQuery = "" }) {
                                     Icon(
                                         Icons.Default.Clear,
-                                        contentDescription = "Clear search"
+                                        contentDescription = stringResource(R.string.sidebar_clear_search)
                                       )
                                 }
                             }
@@ -151,7 +151,7 @@ fun SidebarPerAppConfigScreen(onBack: () -> Unit = {}) {
 
 @Composable
 fun SidebarPerAppListItem(
-    appInfo: AppInfo,
+    appInfo: InstalledAppInfo,
     sharedPrefs: android.content.SharedPreferences
 ) {
     val autoApps = sharedPrefs.getStringSet(SidebarPerAppConfigFragment.PREF_AUTO_APPS, emptySet()) ?: emptySet()
@@ -216,13 +216,13 @@ fun SidebarPerAppListItem(
     }
 }
 
-data class AppInfo(
+data class InstalledAppInfo(
     val label: String,
     val packageName: String,
     val icon: android.graphics.drawable.Drawable
 )
 
-private suspend fun loadInstalledApps(context: Context): List<AppInfo> = withContext(Dispatchers.IO) {
+private suspend fun loadInstalledApps(context: Context): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
     val pm = context.packageManager
     val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
     
@@ -233,7 +233,7 @@ private suspend fun loadInstalledApps(context: Context): List<AppInfo> = withCon
             app.packageName != context.packageName
         }
         .map { app ->
-            AppInfo(
+            InstalledAppInfo(
                 label = app.loadLabel(pm).toString(),
                 packageName = app.packageName,
                 icon = app.loadIcon(pm)

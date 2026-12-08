@@ -9,18 +9,19 @@ import androidx.room.RoomDatabase
  * @author sunshine
  * @date 2021/1/31
  */
-@Database(entities = [SidebarAppsEntity::class], version = 5, exportSchema = false)
+@Database(entities = [SidebarAppsEntity::class], version = 6, exportSchema = false)
 abstract class MyDatabase : RoomDatabase() {
     abstract val sidebarAppsDao: SidebarAppsDao
 
     companion object {
+        @Volatile
         private var database: MyDatabase? = null
 
         @Synchronized
         fun getDatabase(context: Context): MyDatabase {
             if (database == null) {
                 database = Room.databaseBuilder(context.applicationContext, MyDatabase::class.java, "database.db")
-                    .allowMainThreadQueries()
+                    .fallbackToDestructiveMigration()
                     .build()
             }
             return database!!

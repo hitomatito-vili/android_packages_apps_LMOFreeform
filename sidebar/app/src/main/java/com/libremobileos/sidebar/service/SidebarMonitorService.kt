@@ -39,6 +39,12 @@ class SidebarMonitorService : Service() {
         logger.d("onCreate")
         
         sharedPrefs = applicationContext.getSharedPreferences(SidebarApplication.CONFIG, Context.MODE_PRIVATE)
+        // Do not carry temporary auto-enable across process restarts.
+        if (sharedPrefs.getBoolean(KEY_AUTO_ENABLED_TEMP, false) &&
+            !sharedPrefs.getBoolean(SidebarService.SIDELINE, false)
+        ) {
+            sharedPrefs.edit().putBoolean(KEY_AUTO_ENABLED_TEMP, false).apply()
+        }
         handler = Handler(Looper.getMainLooper())
         
         monitorRunnable = Runnable {
@@ -65,7 +71,7 @@ class SidebarMonitorService : Service() {
         logger.d("onDestroy")
         isRunning = false
         
-        handler?.removeCallbacks(monitorRunnable!!)
+        monitorRunnable?.let { handler?.removeCallbacks(it) }
         handler?.removeCallbacksAndMessages(null)
         
         lastForegroundApp = ""
@@ -81,19 +87,27 @@ class SidebarMonitorService : Service() {
             val masterEnabled = sharedPrefs.getBoolean(SidebarService.SIDELINE, false)
             
             if (masterEnabled) {
+                // Master mode owns visibility; clear stale temporary auto-enable state.
+                if (lastSidebarState || sharedPrefs.getBoolean(KEY_AUTO_ENABLED_TEMP, false)) {
+                    stopSidebarService()
+                    lastSidebarState = false
+                }
+                lastForegroundApp = ""
                 return
             }
 
             val autoEnableEnabled = sharedPrefs.getBoolean(KEY_AUTO_ENABLE_SELECTED_APPS, false)
             if (!autoEnableEnabled) {
-                if (lastSidebarState) {
+                if (lastSidebarState || sharedPrefs.getBoolean(KEY_AUTO_ENABLED_TEMP, false)) {
                     stopSidebarService()
                     lastSidebarState = false
                 }
+                lastForegroundApp = ""
                 return
             }
 
             val foregroundPackage = ForegroundAppDetector.getForegroundPackageName(this)
+            if (foregroundPackage.isBlank()) return
             logger.d("Foreground app: $foregroundPackage")
 
             if (foregroundPackage != lastForegroundApp) {

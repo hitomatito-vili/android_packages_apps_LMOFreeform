@@ -91,8 +91,14 @@ class RightViewClickListener(private val displayId: Int) : View.OnClickListener 
     }
 }
 
-class ScaleTouchListener(private val window: FreeformWindow, private val isRight: Boolean = true): View.OnTouchListener {
+class ScaleTouchListener(
+    private val window: FreeformWindow,
+    private val isRight: Boolean = true,
+    private val resizeWidth: Boolean = true,
+    private val resizeHeight: Boolean = true,
+): View.OnTouchListener {
     private var startX = 0.0f
+    private var startY = 0.0f
     private var startWidth = 0
     private var startHeight = 0
     private var startLayoutWidth = 0
@@ -105,6 +111,7 @@ class ScaleTouchListener(private val window: FreeformWindow, private val isRight
             MotionEvent.ACTION_DOWN -> {
                 window.bringToFront()
                 startX = event.rawX
+                startY = event.rawY
                 startWidth = window.freeformRootView.layoutParams.width
                 startHeight = window.freeformRootView.layoutParams.height
                 startLayoutWidth = window.freeformLayout.width.takeIf { it > 0 } ?: startWidth
@@ -115,9 +122,17 @@ class ScaleTouchListener(private val window: FreeformWindow, private val isRight
                 window.veilView.visibility = View.VISIBLE
             }
             MotionEvent.ACTION_MOVE -> {
-                val xDelta = if (isRight) (event.rawX - startX) else (startX - event.rawX)
+                val xDelta = if (!resizeWidth) {
+                    0f
+                } else if (isRight) {
+                    event.rawX - startX
+                } else {
+                    startX - event.rawX
+                }
+                val yDelta = if (resizeHeight) (event.rawY - startY) else 0f
                 window.resizeFreeformTo(
                     startWidth + xDelta,
+                    startHeight + yDelta,
                     isRight,
                     startWidth,
                     startHeight,
@@ -132,9 +147,10 @@ class ScaleTouchListener(private val window: FreeformWindow, private val isRight
                     window.freeformConfig.width = window.freeformRootView.layoutParams.width
                     window.freeformConfig.height = window.freeformRootView.layoutParams.height
                     window.postOnHandler { makeSureFreeformInScreen() }
-                    // Resize only the overlay. Keeping the virtual display and its buffer at
-                    // their initial size prevents apps from receiving a display config change.
-                    window.measureScale(updateDisplaySize = false)
+                    // Update display/buffer on release so free resize keeps touch mapping and
+                    // content aspect correct (apps relayout to the new window size).
+                    window.measureScale(updateDisplaySize = true)
+                    window.resizeFreeformDisplay()
                     window.postOnHandlerDelayed(250) {
                         freeformRootView.visibility = View.VISIBLE
                         veilView.visibility = View.GONE

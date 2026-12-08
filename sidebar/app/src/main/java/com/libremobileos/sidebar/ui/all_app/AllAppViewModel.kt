@@ -24,13 +24,13 @@ import com.libremobileos.sidebar.utils.getInfo
 import com.libremobileos.sidebar.utils.isResizeableActivity
 import com.libremobileos.sidebar.utils.isSidebarUserAllowed
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.text.Collator
 import java.util.Collections
-import java.util.Locale
 
 /**
  * @author KindBrave
@@ -43,6 +43,7 @@ class AllAppViewModel(private val application: Application): AndroidViewModel(ap
         get() = _appList.asStateFlow()
     private val _appList = MutableStateFlow<List<AppInfo>>(emptyList())
     private val appComparator = AppComparator()
+    private var initJob: Job? = null
 
     private val appContext = application.applicationContext
     private val userManager = application.getSystemService(Context.USER_SERVICE) as UserManager
@@ -51,7 +52,6 @@ class AllAppViewModel(private val application: Application): AndroidViewModel(ap
     private val userProfileReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             logger.d("userProfileReceiver received ${intent.action}")
-            allAppList.clear()
             initAllAppList()
         }
     }
@@ -151,12 +151,16 @@ class AllAppViewModel(private val application: Application): AndroidViewModel(ap
 
     override fun onCleared() {
         logger.d("onCleared")
-        launcherApps.unregisterCallback(launcherAppsCallback)
-        appContext.unregisterReceiver(userProfileReceiver)
+        runCatching { launcherApps.unregisterCallback(launcherAppsCallback) }
+            .onFailure { logger.e("unregister LauncherApps callback failed", it) }
+        runCatching { appContext.unregisterReceiver(userProfileReceiver) }
+            .onFailure { logger.e("unregister user profile receiver failed", it) }
     }
 
     private fun initAllAppList() {
-        viewModelScope.launch(Dispatchers.IO) {
+        initJob?.cancel()
+        initJob = viewModelScope.launch(Dispatchers.IO) {
+            val loaded = ArrayList<AppInfo>()
             userManager.getSidebarFilteredUsers().forEach { userInfo ->
                 val list = launcherApps.getActivityList(null, userInfo.userHandle)
                 list.forEach { info ->
@@ -165,7 +169,7 @@ class AllAppViewModel(private val application: Application): AndroidViewModel(ap
                         logger.d("activity not resizeable, skipped $component")
                         return@forEach
                     }
-                    allAppList.add(
+                    loaded.add(
                         AppInfo(
                             info.label.toString(),
                             info.getBadgedIcon(0),
@@ -176,8 +180,10 @@ class AllAppViewModel(private val application: Application): AndroidViewModel(ap
                     )
                 }
             }
-            Collections.sort(allAppList, appComparator)
-            _appList.value = allAppList.toList()
+            Collections.sort(loaded, appComparator)
+            allAppList.clear()
+            allAppList.addAll(loaded)
+            _appList.value = loaded.toList()
         }
     }
 

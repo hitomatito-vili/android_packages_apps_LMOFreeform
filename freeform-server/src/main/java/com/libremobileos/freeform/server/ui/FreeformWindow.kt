@@ -143,7 +143,6 @@ class FreeformWindow(
         private const val MINIMIZED_PEEK_OFFSET_DP = 24
         private const val MINIMIZED_DOCK_GAP_DP = 8
         private const val MINIMIZED_DOCK_TOP_MARGIN_DP = 48
-        private const val INITIAL_WINDOW_SIZE_FRACTION = 0.6f
         private const val MAX_WINDOW_HEIGHT_FRACTION = 0.9f
         private const val SNAP_THRESHOLD_DP = 24
         // App icon, four 40dp actions, and their margins in the top bar need ~208dp;
@@ -207,27 +206,29 @@ class FreeformWindow(
             freeformTaskStackListener = FreeformTaskStackListener(displayId, this)
             SystemServiceHolder.activityTaskManager.registerTaskStackListener(freeformTaskStackListener)
             taskStackListenerRegistered = true
-            if (appConfig.taskId != -1) {
-                dlog(TAG, "moving taskId=${appConfig.taskId} to freeform display")
-                freeformTaskStackListener!!.taskId = appConfig.taskId
-                runCatching {
-                    // TODO: find a new way for this since getTaskDescription was removed in fwb commit a7cae90a991e
-                    // if (SystemServiceHolder.activityTaskManager.getTaskDescription(appConfig.taskId) == null) {
-                    //     throw Exception("stale task")
-                    // }
-                    SystemServiceHolder.activityTaskManager.moveRootTaskToDisplay(appConfig.taskId, displayId)
-                }
-                .onFailure { e ->
-                    Slog.e(TAG, "failed to move task ${appConfig.taskId}: $e, fallback to startApp")
+            // AM/display binder calls can block; keep them off the UI handler.
+            workerHandler.post {
+                if (appConfig.taskId != -1) {
+                    dlog(TAG, "moving taskId=${appConfig.taskId} to freeform display")
+                    freeformTaskStackListener!!.taskId = appConfig.taskId
+                    runCatching {
+                        // TODO: find a new way for this since getTaskDescription was removed in fwb commit a7cae90a991e
+                        // if (SystemServiceHolder.activityTaskManager.getTaskDescription(appConfig.taskId) == null) {
+                        //     throw Exception("stale task")
+                        // }
+                        SystemServiceHolder.activityTaskManager.moveRootTaskToDisplay(appConfig.taskId, displayId)
+                    }.onFailure { e ->
+                        Slog.e(TAG, "failed to move task ${appConfig.taskId}: $e, fallback to startApp")
+                        startApp()
+                    }
+                } else if (appConfig.userId == -100) {
+                    if (appConfig.pendingIntent == null) destroy("onDisplayAdd:userId=-100, but pendingIntent is null")
+                    else {
+                        LMOFreeformServiceHolder.startPendingIntent(appConfig.pendingIntent, displayId)
+                    }
+                } else {
                     startApp()
                 }
-            } else if (appConfig.userId == -100) {
-                if (appConfig.pendingIntent == null) destroy("onDisplayAdd:userId=-100, but pendingIntent is null")
-                else {
-                    LMOFreeformServiceHolder.startPendingIntent(appConfig.pendingIntent, displayId)
-                }
-            } else {
-                startApp()
             }
 
             val arrowBack = resourceHolder.getLayoutChildViewByTag<View>(freeformLayout, "arrowBack")
@@ -300,23 +301,37 @@ class FreeformWindow(
 
     fun measureSize() {
         val aspectRatio = targetAspectRatio()
-        val availableWidth = defaultDisplayWidth * INITIAL_WINDOW_SIZE_FRACTION
-        val availableHeight = defaultDisplayHeight * INITIAL_WINDOW_SIZE_FRACTION
-        val initialHeight = min(availableHeight, availableWidth / aspectRatio)
-        val (width, height) = constrainWidth((initialHeight * aspectRatio).toDouble())
+        val maxHeight = defaultDisplayHeight * MAX_WINDOW_HEIGHT_FRACTION
+        val maxWidth = defaultDisplayWidth * 0.95f
+        val (preferredWidth, preferredHeight) = if (appIsLandscape) {
+            val w = min(defaultDisplayWidth * 0.92f, maxWidth)
+            w to (w / aspectRatio)
+        } else {
+            val w = min(defaultDisplayWidth * 0.90f, maxWidth)
+            val h = min(defaultDisplayHeight * 0.64f, w / aspectRatio)
+            w to h
+        }
+        var width = preferredWidth
+        var height = preferredHeight
+        if (height > maxHeight) {
+            height = maxHeight
+            width = height * aspectRatio
+        }
+        val (constrainedWidth, constrainedHeight) = constrainSize(width.toDouble(), height.toDouble())
         freeformConfig.apply {
-            this.width = width
-            this.height = height
+            this.width = constrainedWidth
+            this.height = constrainedHeight
             dlog(
                 TAG,
                 "measureSize: appIsLandscape=$appIsLandscape aspectRatio=$aspectRatio " +
-                    "width=$width height=${this.height}"
+                    "width=${this.width} height=${this.height}"
             )
         }
     }
 
     fun resizeFreeformTo(
         requestedWidth: Float,
+        requestedHeight: Float,
         isRight: Boolean,
         startWidth: Int,
         startHeight: Int,
@@ -325,8 +340,9 @@ class FreeformWindow(
         startWindowX: Int,
         startWindowY: Int
     ) {
-        val (constrainedWidth, constrainedHeight) = constrainWidth(
-            requestedWidth.toDouble()
+        val (constrainedWidth, constrainedHeight) = constrainSize(
+            requestedWidth.toDouble(),
+            requestedHeight.toDouble()
         )
         freeformRootView.layoutParams = freeformRootView.layoutParams.apply {
             this.width = constrainedWidth
@@ -417,6 +433,16 @@ class FreeformWindow(
         return if (appIsLandscape) longSide / shortSide else shortSide / longSide
     }
 
+    private fun constrainSize(width: Double, height: Double): Pair<Int, Int> {
+        val maxHeight = defaultDisplayHeight.toDouble() * MAX_WINDOW_HEIGHT_FRACTION
+        val maxWidth = defaultDisplayWidth.toDouble() * 0.95
+        val minWidth = min(MIN_WINDOW_WIDTH_DP.dpToPx(context).toDouble(), maxWidth)
+        val minHeight = min((MIN_WINDOW_WIDTH_DP + 120).dpToPx(context).toDouble(), maxHeight)
+        val constrainedWidth = width.coerceIn(minWidth, maxWidth)
+        val constrainedHeight = height.coerceIn(minHeight, maxHeight)
+        return constrainedWidth.roundToInt() to constrainedHeight.roundToInt()
+    }
+
     private fun constrainWidth(width: Double): Pair<Int, Int> {
         val aspectRatio = targetAspectRatio().toDouble()
         val maxHeight = defaultDisplayHeight.toDouble() * MAX_WINDOW_HEIGHT_FRACTION
@@ -483,6 +509,7 @@ class FreeformWindow(
         topBarCloseView = closeView
         val leftScaleView = resourceHolder.getLayoutChildViewByTag<View>(freeformLayout, "leftScaleView") ?: return false
         val rightScaleView = resourceHolder.getLayoutChildViewByTag<View>(freeformLayout, "rightScaleView") ?: return false
+        val bottomScaleView = resourceHolder.getLayoutChildViewByTag<View>(freeformLayout, "bottomScaleView")
         val veilAppIconView = resourceHolder.getLayoutChildViewByTag<ImageView>(freeformLayout, "veilAppIcon") ?: return false
         veilAppIconView.setImageDrawable(appIcon)
         appIconView.setImageDrawable(appIcon)
@@ -498,8 +525,11 @@ class FreeformWindow(
         topBarMinimizeView.visibility = if (showControls) View.VISIBLE else View.GONE
         topBarMaximizeView.visibility = if (showControls) View.VISIBLE else View.GONE
         topBarCloseView.visibility = if (showControls) View.VISIBLE else View.GONE
-        leftScaleView.setOnTouchListener(ScaleTouchListener(this, false))
-        rightScaleView.setOnTouchListener(ScaleTouchListener(this))
+        leftScaleView.setOnTouchListener(ScaleTouchListener(this, isRight = false))
+        rightScaleView.setOnTouchListener(ScaleTouchListener(this, isRight = true))
+        bottomScaleView?.setOnTouchListener(
+            ScaleTouchListener(this, isRight = true, resizeWidth = false, resizeHeight = true)
+        )
 
         freeformView = FreeformTextureView(context).apply {
             setOnTouchListener(this@FreeformWindow)
@@ -753,7 +783,10 @@ class FreeformWindow(
 
     fun makeSureFreeformInScreen() {
         if (freeformConfig.isHangUp) return
-        val (width, height) = constrainWidth(freeformRootView.layoutParams.width.toDouble())
+        val (width, height) = constrainSize(
+            freeformRootView.layoutParams.width.toDouble(),
+            freeformRootView.layoutParams.height.toDouble()
+        )
         if (freeformRootView.layoutParams.width != width || freeformRootView.layoutParams.height != height) {
             freeformRootView.layoutParams = freeformRootView.layoutParams.apply {
                 this.width = width

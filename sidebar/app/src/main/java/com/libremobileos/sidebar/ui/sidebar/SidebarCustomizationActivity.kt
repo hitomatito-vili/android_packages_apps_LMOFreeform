@@ -10,8 +10,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.android.settingslib.spa.framework.theme.SettingsTheme
 import com.libremobileos.sidebar.app.SidebarApplication
-import com.libremobileos.sidebar.ui.theme.SidebarTheme
 
 class SidebarCustomizationActivity : ComponentActivity() {
 
@@ -22,7 +22,7 @@ class SidebarCustomizationActivity : ComponentActivity() {
         val sharedPrefs = getSharedPreferences(SidebarApplication.CONFIG, Context.MODE_PRIVATE)
 
         setContent {
-            SidebarTheme {
+            SettingsTheme {
                 SidebarCustomizationSettingsPage(
                     sharedPrefs = sharedPrefs,
                     onBack = { finish() },

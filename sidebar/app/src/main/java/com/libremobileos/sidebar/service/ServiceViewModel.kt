@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Sidebar content split so the panel can render pinned and suggested apps as separate sections.
@@ -87,6 +88,8 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
     private val _runningWindows = MutableStateFlow<List<RunningWindow>>(emptyList())
     // One-shot window actions must survive the panel closing (which cancels viewModelScope children).
     private val actionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Cache icon/label per freeform id to avoid repeated PackageManager lookups during polling.
+    private val runningWindowInfoCache = ConcurrentHashMap<String, AppInfo>()
 
     // Polling interval for window list refresh, adjustable by the UI (collapsed = slower).
     var pollingIntervalMs: Long = 2_000L
@@ -244,16 +247,21 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
     fun unregisterCallbacks() {
         if (!callbacksRegistered) return
         logger.d("unregisterCallbacks")
-        launcherApps.unregisterCallback(launcherAppsCallback)
-        sharedPrefs.unregisterOnSharedPreferenceChangeListener(sharedPrefsListener)
-        if (showPredictedApps) unregisterAppPredictionCallback()
-        appContext.unregisterReceiver(userProfileReceiver)
-        viewModelScope.coroutineContext.cancelChildren()
+        runCatching { launcherApps.unregisterCallback(launcherAppsCallback) }
+            .onFailure { logger.e("unregister LauncherApps callback failed", it) }
+        runCatching { sharedPrefs.unregisterOnSharedPreferenceChangeListener(sharedPrefsListener) }
+            .onFailure { logger.e("unregister sharedPrefs listener failed", it) }
+        runCatching { unregisterAppPredictionCallback() }
+            .onFailure { logger.e("unregister app prediction callback failed", it) }
+        runCatching { appContext.unregisterReceiver(userProfileReceiver) }
+            .onFailure { logger.e("unregister user profile receiver failed", it) }
+        runCatching { viewModelScope.coroutineContext.cancelChildren() }
         callbacksRegistered = false
     }
 
     fun destroy() {
         logger.d("destroy")
+        runCatching { unregisterCallbacks() }
         actionScope.cancel()
         runCatching { viewModelScope.cancel() }
     }
@@ -291,31 +299,32 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
     }
 
     suspend fun refreshRunningWindows() = withContext(Dispatchers.IO) {
-        _runningWindows.value = FreeformWindowsClient.getOpenWindowIds()
-            .mapNotNull { resolveRunningWindow(it) }
+        val ids = FreeformWindowsClient.getOpenWindowIds()
+        runningWindowInfoCache.keys.retainAll(ids.toSet())
+        val resolved = ids.mapNotNull { resolveRunningWindow(it) }
+        if (_runningWindows.value != resolved) {
+            _runningWindows.value = resolved
+        }
     }
 
     fun bringRunningWindowToFront(window: RunningWindow) {
         actionScope.launch {
             FreeformWindowsClient.bringToFront(window.freeformId)
-            _runningWindows.value = FreeformWindowsClient.getOpenWindowIds()
-                .mapNotNull { resolveRunningWindow(it) }
+            refreshRunningWindows()
         }
     }
 
     fun minimizeRunningWindow(window: RunningWindow) {
         actionScope.launch {
             FreeformWindowsClient.minimize(window.freeformId)
-            _runningWindows.value = FreeformWindowsClient.getOpenWindowIds()
-                .mapNotNull { resolveRunningWindow(it) }
+            refreshRunningWindows()
         }
     }
 
     fun closeRunningWindow(window: RunningWindow) {
         actionScope.launch {
             FreeformWindowsClient.close(window.freeformId)
-            _runningWindows.value = FreeformWindowsClient.getOpenWindowIds()
-                .mapNotNull { resolveRunningWindow(it) }
+            refreshRunningWindows()
         }
     }
 
@@ -323,6 +332,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         actionScope.launch {
             val ids = FreeformWindowsClient.getOpenWindowIds()
             ids.forEach { FreeformWindowsClient.close(it) }
+            runningWindowInfoCache.clear()
             _runningWindows.value = emptyList()
         }
     }
@@ -337,17 +347,25 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         val activityName = parts[1]
         val userId = parts[2].toIntOrNull() ?: 0
         return runCatching {
-            val pm = application.packageManager
-            val info = pm.getActivityInfo(ComponentName(packageName, activityName), 0)
-            RunningWindow(
-                freeformId = freeformId,
-                appInfo = AppInfo(
+            val appInfo = runningWindowInfoCache.getOrPut(freeformId) {
+                val userHandle = UserHandle.of(userId)
+                val userContext = runCatching {
+                    application.createContextAsUser(userHandle, 0)
+                }.getOrDefault(application)
+                val pm = userContext.packageManager
+                val info = pm.getActivityInfo(ComponentName(packageName, activityName), 0)
+                val appInfo = pm.getApplicationInfo(packageName, 0)
+                AppInfo(
                     label = info.loadLabel(pm).toString(),
-                    icon = info.loadIcon(pm),
+                    icon = application.getBadgedIcon(appInfo, userHandle),
                     packageName = packageName,
                     activityName = activityName,
                     userId = userId,
-                ),
+                )
+            }
+            RunningWindow(
+                freeformId = freeformId,
+                appInfo = appInfo,
                 isMinimized = FreeformWindowsClient.isMinimized(freeformId),
             )
         }.onFailure {

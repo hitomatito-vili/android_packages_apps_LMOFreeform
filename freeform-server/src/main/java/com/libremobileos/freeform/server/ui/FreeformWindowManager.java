@@ -164,7 +164,7 @@ public class FreeformWindowManager {
     /**
      * @param freeformId packageName,activityName,userId
      */
-    public static void removeWindow(String freeformId, Boolean close) {
+    public static void removeWindow(String freeformId, boolean close) {
         FreeformWindow removedWindow;
         synchronized (freeformWindows) {
             removedWindow = freeformWindows.remove(freeformId);

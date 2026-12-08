@@ -10,7 +10,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.libremobileos.sidebar.ui.theme.SidebarTheme
+import com.android.settingslib.spa.framework.theme.SettingsTheme
 
 class SidebarPerAppConfigActivity : ComponentActivity() {
 
@@ -19,7 +19,7 @@ class SidebarPerAppConfigActivity : ComponentActivity() {
         enableEdgeToEdge()
         
         setContent {
-            SidebarTheme {
+            SettingsTheme {
                 SidebarPerAppConfigScreen(onBack = { finish() })
             }
         }

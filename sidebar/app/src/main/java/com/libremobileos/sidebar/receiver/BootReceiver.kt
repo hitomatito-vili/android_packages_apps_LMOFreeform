@@ -21,13 +21,19 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == BOOT) {
             logger.d("Boot Completed")
-            context.startService(Intent(context, SidebarService::class.java))
-
             val sharedPrefs = context.getSharedPreferences(SidebarApplication.CONFIG, Context.MODE_PRIVATE)
             val autoEnableEnabled = sharedPrefs.getBoolean(SidebarMonitorService.KEY_AUTO_ENABLE_SELECTED_APPS, false)
             val mainEnabled = sharedPrefs.getBoolean(SidebarService.SIDELINE, false)
 
-            if (autoEnableEnabled || mainEnabled) {
+            // Clear stale temporary auto-enable flag from a previous session.
+            if (sharedPrefs.getBoolean(SidebarMonitorService.KEY_AUTO_ENABLED_TEMP, false)) {
+                sharedPrefs.edit().putBoolean(SidebarMonitorService.KEY_AUTO_ENABLED_TEMP, false).apply()
+            }
+
+            if (mainEnabled || autoEnableEnabled) {
+                context.startService(Intent(context, SidebarService::class.java))
+            }
+            if (autoEnableEnabled) {
                 context.startService(Intent(context, SidebarMonitorService::class.java))
                 logger.d("Started SidebarMonitorService")
             }

@@ -52,7 +52,7 @@ class GestureListener(private val callback: Callback) : MGestureManager.MGesture
             MotionEvent.ACTION_DOWN -> {
                 initialTouchX = event.rawX
                 initialTouchY = event.rawY
-
+                suppressNextFling = false
                 isLongPress = false
                 longPressHandler.postDelayed(longPressRunnable, 500)
             }
@@ -64,10 +64,16 @@ class GestureListener(private val callback: Callback) : MGestureManager.MGesture
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (isLongPress) suppressNextFling = true
+                val wasLongPress = isLongPress
+                // Only suppress the synthetic fling on a real UP; CANCEL has no fling to consume.
+                if (event.action == MotionEvent.ACTION_UP && wasLongPress) {
+                    suppressNextFling = true
+                }
                 longPressHandler.removeCallbacks(longPressRunnable)
                 isLongPress = false
-                callback.endMoveSideline()
+                if (wasLongPress) {
+                    callback.endMoveSideline()
+                }
             }
         }
     }
