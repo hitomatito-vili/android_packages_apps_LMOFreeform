@@ -16,7 +16,6 @@
     <!-- Sections -->
     <string name="sidebar_section_slider">Slider-Einstellungen</string>
     <string name="sidebar_section_layout">Layout-Einstellungen</string>
-    <string name="sidebar_section_visual">Visuelle Effekte</string>
     <string name="sidebar_section_miscellaneous">Sonstiges</string>
 
     <!-- Slider settings -->
@@ -40,7 +39,6 @@
     <string name="sidebar_reset_defaults">Auf Standardwerte zurücksetzen</string>
 
     <!-- Visual effects -->
-    <string name="sidebar_drop_shadow_title">Schatteneffekt</string>
 
     <!-- Miscellaneous -->
     <string name="sidebar_tap_to_open_title">Menü durch Antippen öffnen</string>

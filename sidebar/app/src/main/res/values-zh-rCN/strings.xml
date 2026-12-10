@@ -15,7 +15,6 @@
     <!-- Sections -->
     <string name="sidebar_section_slider">滑块设置</string>
     <string name="sidebar_section_layout">布局设置</string>
-    <string name="sidebar_section_visual">视觉效果</string>
     <string name="sidebar_section_miscellaneous">其它</string>
 
     <!-- Slider settings -->
@@ -38,7 +37,6 @@
     <string name="sidebar_reset_defaults">重置为默认设置</string>
 
     <!-- Visual effects -->
-    <string name="sidebar_drop_shadow_title">阴影</string>
 
     <!-- Miscellaneous -->
     <string name="sidebar_tap_to_open_title">点击打开抽屉</string>

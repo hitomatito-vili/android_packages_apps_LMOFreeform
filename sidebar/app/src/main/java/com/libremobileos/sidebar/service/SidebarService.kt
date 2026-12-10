@@ -12,14 +12,17 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ServiceManager
 import android.os.UserHandle
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
+import android.widget.FrameLayout
 import androidx.appcompat.content.res.AppCompatResources
-import com.android.internal.policy.SystemBarUtils
 import com.libremobileos.sidebar.R
 import com.libremobileos.sidebar.app.SidebarApplication
 import com.libremobileos.sidebar.utils.Logger
@@ -36,19 +39,31 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private var showSideline = false
     private var isShowingSidebar = false
     private var isShowingSideline = false
-    private var sidelinePositionX = 0
+    private var sidelinePositionX = 1
     private var sidelinePositionY = 0
     private var screenWidth = 0
     private var screenHeight = 0
+    private var lastUiModeNight = 0
     private val layoutParams = LayoutParams()
-    private val handler = Handler()
+    private val handler = Handler(Looper.getMainLooper())
     private val hideSidelineRunnable = Runnable { hideSidelineForInactivity() }
+
+    private var gestureListener: GestureListener? = null
+    private lateinit var sideLinePill: View
     private val sideLineView by lazy {
-        val gestureManager = MGestureManager(this@SidebarService, GestureListener(this@SidebarService))
-        View(this).apply {
+        val listener = GestureListener(this@SidebarService, this@SidebarService).also {
+            gestureListener = it
+        }
+        val gestureManager = MGestureManager(this@SidebarService, listener)
+        sideLinePill = View(this).apply {
             background = AppCompatResources.getDrawable(this@SidebarService, R.drawable.ic_line)
+        }
+        FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
             contentDescription = this@SidebarService.getString(R.string.sidebar_label)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            addView(sideLinePill)
             setOnTouchListener { _, event ->
                 noteSidelineInteraction()
                 gestureManager.onTouchEvent(event)
@@ -61,14 +76,16 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     private val userSwitchObserver = object : UserSwitchObserver() {
         override fun onUserSwitchComplete(newUserId: Int) {
-            logger.d("onUserSwitchComplete($userId)")
-            val masterEnabled = sharedPrefs.getBoolean(SIDELINE, false)
-            val autoEnabled = sharedPrefs.getBoolean(SidebarMonitorService.KEY_AUTO_ENABLED_TEMP, false)
-            if (!(masterEnabled || autoEnabled)) return
-            if (newUserId != userId) {
-                removeView()
-            } else {
-                showView()
+            logger.d("onUserSwitchComplete(newUserId=$newUserId, ownerUserId=$userId)")
+            runOnMain {
+                val masterEnabled = sharedPrefs.getBoolean(SIDELINE, false)
+                val autoEnabled = sharedPrefs.getBoolean(SidebarMonitorService.KEY_AUTO_ENABLED_TEMP, false)
+                if (!(masterEnabled || autoEnabled)) return@runOnMain
+                if (newUserId != userId) {
+                    removeView()
+                } else {
+                    showView()
+                }
             }
         }
     }
@@ -78,18 +95,11 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private val isPortrait: Boolean
         get() = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
 
-    private val offset: Int
-        get() = if (isPortrait) dp(OFFSET_PORTRAIT_DP) else dp(OFFSET_LANDSCAPE_DP)
-
     companion object {
         private const val TAG = "SidebarService"
-        // Stored/customized slider dimensions are interpreted as dp.
         private const val SIDELINE_WIDTH_DP = 20
-        // 侧边条移动时的宽度
-        private const val SIDELINE_MOVE_WIDTH_DP = 60
+        private const val SIDELINE_MOVE_WIDTH_DP = 56
         private const val DEFAULT_SIDELINE_HEIGHT_DP = 200
-        private const val OFFSET_PORTRAIT_DP = 20
-        private const val OFFSET_LANDSCAPE_DP = 0
         private const val SIDELINE_AUTO_HIDE_DELAY_MS = 5_000L
 
         const val SLIDER_TRANSPARENCY = "slider_transparency"
@@ -101,30 +111,26 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         const val SIDEBAR_COLUMN_SPACING = "sidebar_column_spacing"
         const val SIDEBAR_CORNER_RADIUS = "sidebar_corner_radius"
         const val SIDEBAR_BACKGROUND_TRANSPARENCY = "sidebar_background_transparency"
-        const val SIDEBAR_SHOW_SHADOW = "sidebar_show_shadow"
         const val SIDEBAR_TAP_TO_OPEN = "sidebar_tap_to_open"
         const val SIDEBAR_SWIPE_TO_OPEN = "sidebar_swipe_to_open"
         const val SIDEBAR_HIDE_ON_GAMESPACE = "sidebar_hide_on_gamespace"
         const val ACTION_GAME_START = "io.chaldeaprjkt.gamespace.action.GAME_START"
         const val ACTION_GAME_STOP = "io.chaldeaprjkt.gamespace.action.GAME_STOP"
 
-        //是否展示侧边条
         const val SIDELINE = "sideline"
         const val SIDELINE_POSITION_X = "sideline_position_x"
         const val SIDELINE_POSITION_Y_PORTRAIT = "sideline_position_y_portrait"
         const val SIDELINE_POSITION_Y_LANDSCAPE = "sideline_position_y_landscape"
     }
 
-    override fun onBind(intent: Intent): IBinder? {
-        return null
-    }
+    override fun onBind(intent: Intent): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         userId = UserHandle.myUserId()
         if (userId != 0) {
             logger.d("not starting for non-system user $userId")
             stopSelf()
-            return START_STICKY // this is just to skip the rest of the code
+            return START_STICKY
         }
 
         if (serviceStarted) {
@@ -136,10 +142,9 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         viewModel = ServiceViewModel(application)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         iActivityManager = IActivityManager.Stub.asInterface(ServiceManager.getService(Context.ACTIVITY_SERVICE))
-        screenWidth = resources.displayMetrics.widthPixels
-        screenHeight = resources.displayMetrics.heightPixels
+        updateScreenBounds()
+        lastUiModeNight = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         sharedPrefs = application.applicationContext.getSharedPreferences(SidebarApplication.CONFIG, Context.MODE_PRIVATE)
-        // Clear stale temporary auto-enable flag left by a previous session/crash.
         if (sharedPrefs.getBoolean(SIDELINE, false) &&
             sharedPrefs.getBoolean(SidebarMonitorService.KEY_AUTO_ENABLED_TEMP, false)
         ) {
@@ -148,7 +153,6 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         sharedPrefs.registerOnSharedPreferenceChangeListener(this)
         runCatching { iActivityManager.registerUserSwitchObserver(userSwitchObserver, TAG) }
             .onFailure { logger.e("failed to register user switch observer", it) }
-        // Register data callbacks once for the service lifetime (not per-window show/hide).
         runCatching { viewModel.registerCallbacks() }
             .onFailure { logger.e("failed to register viewModel callbacks", it) }
         serviceStarted = true
@@ -164,13 +168,21 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        val newWidth = resources.displayMetrics.widthPixels
-        val newHeight = resources.displayMetrics.heightPixels
-        if (newWidth == screenWidth && newHeight == screenHeight) {
+        super.onConfigurationChanged(newConfig)
+        val nightMode = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        if (nightMode != lastUiModeNight) {
+            lastUiModeNight = nightMode
+            if (::sideLinePill.isInitialized) {
+                sideLinePill.background = AppCompatResources.getDrawable(this, R.drawable.ic_line)
+            }
+        }
+
+        val prevWidth = screenWidth
+        val prevHeight = screenHeight
+        updateScreenBounds()
+        if (screenWidth == prevWidth && screenHeight == prevHeight) {
             return
         }
-        screenWidth = newWidth
-        screenHeight = newHeight
         logger.d("onConfigChanged: screenWidth=$screenWidth height=$screenHeight" +
                 " isShowingSideline=$isShowingSideline isShowingSidebar=$isShowingSidebar")
 
@@ -192,7 +204,8 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     override fun onDestroy() {
         super.onDestroy()
         if (!serviceStarted) return
-        handler.removeCallbacks(hideSidelineRunnable)
+        handler.removeCallbacksAndMessages(null)
+        gestureListener?.destroy()
         if (::sharedPrefs.isInitialized) {
             sharedPrefs.unregisterOnSharedPreferenceChangeListener(this)
         }
@@ -214,7 +227,6 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 showSideline = sharedPrefs.getBoolean(SIDELINE, false)
                 var autoEnabled = sharedPrefs.getBoolean(SidebarMonitorService.KEY_AUTO_ENABLED_TEMP, false)
                 if (showSideline && autoEnabled) {
-                    // Master mode supersedes temporary per-app auto-enable.
                     sharedPrefs.edit().putBoolean(SidebarMonitorService.KEY_AUTO_ENABLED_TEMP, false).apply()
                     autoEnabled = false
                 }
@@ -237,7 +249,6 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             }
             SLIDER_TRANSPARENCY -> {
                 if (isShowingSideline) {
-                    // Keep handle visible while customizing; restore configured alpha.
                     restoreSidelineVisualState(scheduleAutoHide = !isShowingSidebar)
                 }
             }
@@ -246,11 +257,10 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     layoutParams.width = getSliderWidth()
                     layoutParams.height = getSliderLength()
                     sideLineView.setSystemGestureExclusionRects(
-                        listOf(Rect(0, 0, getSliderWidth(), getSliderLength()))
+                        listOf(Rect(0, 0, layoutParams.width, layoutParams.height))
                     )
                     updateSidelinePosition()
                     if (!isShowingSidebar) {
-                        // Position/size changes should never leave the handle invisible/offscreen.
                         restoreSidelineVisualState(scheduleAutoHide = true)
                     } else {
                         updateViewLayout()
@@ -263,7 +273,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     }
                 }
             }
-            SIDEBAR_COLUMNS, SIDEBAR_ICON_SIZE, SIDEBAR_ICON_PADDING, SIDEBAR_COLUMN_SPACING, SIDEBAR_CORNER_RADIUS, SIDEBAR_BACKGROUND_TRANSPARENCY, SIDEBAR_SHOW_SHADOW -> {
+            SIDEBAR_COLUMNS, SIDEBAR_ICON_SIZE, SIDEBAR_ICON_PADDING, SIDEBAR_COLUMN_SPACING, SIDEBAR_CORNER_RADIUS, SIDEBAR_BACKGROUND_TRANSPARENCY -> {
                 logger.d("Sidebar appearance setting changed: $key")
             }
             SIDEBAR_HIDE_ON_GAMESPACE -> {
@@ -294,26 +304,24 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         sideLineView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         handler.removeCallbacks(hideSidelineRunnable)
         sideLineView.animate().cancel()
-        sideLineView.alpha = sharedPrefs.getFloat(SLIDER_TRANSPARENCY, 0.4f)
+        sideLineView.alpha = sharedPrefs.getFloat(SLIDER_TRANSPARENCY, 0.4f).coerceAtLeast(0.6f)
         sideLineView.translationX = 0f
-        layoutParams.apply {
-            width = dp(SIDELINE_MOVE_WIDTH_DP)
-        }
+        layoutParams.width = dp(SIDELINE_MOVE_WIDTH_DP)
         updateViewLayout()
     }
 
-    /**
-     * @param xChanged x轴变化
-     * @param yChanged y轴变化
-     * @param positionX 触摸的x轴绝对位置。用来判断是否需要变化侧边条展示位置
-     * @param positionY 触摸的y轴绝对位置
-     */
     override fun moveSideline(xChanged: Int, yChanged: Int, positionX: Int, positionY: Int) {
-        logger.d("moveSideline xChanged=$xChanged yChanged=$yChanged x=$positionX y=$positionY")
-        sidelinePositionX = if (positionX > screenWidth / 2) 1 else -1
+        val newSide = if (positionX > screenWidth / 2) 1 else -1
+        val sideChanged = newSide != sidelinePositionX
+        sidelinePositionX = newSide
         layoutParams.apply {
-            x = sidelinePositionX * (screenWidth / 2 - offset)
+            gravity =
+                (if (sidelinePositionX >= 0) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
+            x = 0
             y = layoutParams.y + yChanged
+        }
+        if (sideChanged) {
+            updateSidelinePillLayout()
         }
         updateViewLayout()
     }
@@ -322,8 +330,12 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         logger.d("endMoveSideline")
         layoutParams.apply {
             width = getSliderWidth()
+            gravity =
+                (if (sidelinePositionX >= 0) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
+            x = 0
             y = constrainY(y)
         }
+        updateSidelinePillLayout()
         updateViewLayout()
         setIntSp(SIDELINE_POSITION_X, sidelinePositionX)
         if (isPortrait) {
@@ -341,29 +353,36 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
     }
 
-    private fun constrainY(y: Int): Int {
-        // Avoid moving sideline into statusbar or navbar region
-        val sbHeight = SystemBarUtils.getStatusBarHeight(this)
-        val navbarHeight = if (isPortrait) {
-            resources.getDimensionPixelSize(com.android.internal.R.dimen.navigation_bar_height)
-        } else 0
+    private fun updateScreenBounds() {
+        val bounds = windowManager.currentWindowMetrics.bounds
+        screenWidth = bounds.width()
+        screenHeight = bounds.height()
+    }
 
+    private fun constrainY(y: Int): Int {
+        val metrics = windowManager.currentWindowMetrics
+        val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+        )
+        val totalHeight = metrics.bounds.height()
         val half = getSliderLength() / 2
-        val minVal = -(screenHeight / 2 - sbHeight - half)
-        val maxVal = screenHeight / 2 - navbarHeight - half
-        val newY = y.coerceIn(minVal, maxVal)
-        logger.d("constrainY: $y -> $newY")
-        return newY
+        val minVal = -(totalHeight / 2 - insets.top - half)
+        val maxVal = (totalHeight / 2 - insets.bottom - half).coerceAtLeast(minVal)
+        return y.coerceIn(minVal, maxVal)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt().coerceAtLeast(1)
 
-    private fun getSliderLength(): Int {
-        return dp(sharedPrefs.getInt(SLIDER_LENGTH, DEFAULT_SIDELINE_HEIGHT_DP).coerceIn(100, 500))
-    }
+    private fun getSliderLength(): Int =
+        dp(sharedPrefs.getInt(SLIDER_LENGTH, DEFAULT_SIDELINE_HEIGHT_DP).coerceIn(50, 500))
 
-    private fun getSliderWidth(): Int {
-        return dp(sharedPrefs.getInt(SLIDER_WIDTH, SIDELINE_WIDTH_DP).coerceIn(8, 200))
+    private fun getSliderWidth(): Int =
+        dp(sharedPrefs.getInt(SLIDER_WIDTH, SIDELINE_WIDTH_DP).coerceIn(12, 60))
+
+    private fun getPillWidth(): Int {
+        val configuredDp = sharedPrefs.getInt(SLIDER_WIDTH, SIDELINE_WIDTH_DP).coerceIn(12, 60)
+        val pillDp = (configuredDp * 0.25f).toInt().coerceIn(4, 12)
+        return dp(pillDp)
     }
 
     private fun createView() =
@@ -383,64 +402,81 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             }
         })
 
-    /**
-     * 启动侧边条
-     */
     @SuppressLint("ClickableViewAccessibility")
     private fun showView() {
-        if (isShowingSideline) {
-            // Already attached: ensure stale auto-hide/offscreen state cannot make it "disappear".
-            if (!isShowingSidebar) {
-                restoreSidelineVisualState(scheduleAutoHide = true)
+        runOnMain {
+            if (isShowingSideline) {
+                if (!isShowingSidebar) {
+                    restoreSidelineVisualState(scheduleAutoHide = true)
+                }
+                return@runOnMain
             }
-            return
-        }
-        if (isGameSpaceActive && sharedPrefs.getBoolean(SIDEBAR_HIDE_ON_GAMESPACE, false)) {
-            logger.d("showView: GameSpace is active and hide toggle is on, skipping")
-            return
-        }
+            if (isGameSpaceActive && sharedPrefs.getBoolean(SIDEBAR_HIDE_ON_GAMESPACE, false)) {
+                logger.d("showView: GameSpace is active and hide toggle is on, skipping")
+                return@runOnMain
+            }
 
-        logger.d("showView")
+            logger.d("showView")
+            // Ensure lazy sideLineView & sideLinePill are initialized before positioning.
+            val view = sideLineView
 
-        layoutParams.apply {
-            type = LayoutParams.TYPE_APPLICATION_OVERLAY
-            width = getSliderWidth()
-            height = getSliderLength()
-            flags = LayoutParams.FLAG_NOT_FOCUSABLE or
-                    LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    LayoutParams.FLAG_HARDWARE_ACCELERATED
-            privateFlags = LayoutParams.SYSTEM_FLAG_SHOW_FOR_ALL_USERS or
-                    LayoutParams.PRIVATE_FLAG_TRUSTED_OVERLAY or
-                    LayoutParams.PRIVATE_FLAG_SYSTEM_APPLICATION_OVERLAY
-            format = PixelFormat.RGBA_8888
-            windowAnimations = android.R.style.Animation_Dialog
-        }
+            layoutParams.apply {
+                type = LayoutParams.TYPE_APPLICATION_OVERLAY
+                width = getSliderWidth()
+                height = getSliderLength()
+                flags = LayoutParams.FLAG_NOT_FOCUSABLE or
+                        LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                        LayoutParams.FLAG_HARDWARE_ACCELERATED
+                privateFlags = LayoutParams.SYSTEM_FLAG_SHOW_FOR_ALL_USERS or
+                        LayoutParams.PRIVATE_FLAG_TRUSTED_OVERLAY or
+                        LayoutParams.PRIVATE_FLAG_SYSTEM_APPLICATION_OVERLAY
+                format = PixelFormat.RGBA_8888
+                windowAnimations = android.R.style.Animation_Dialog
+            }
 
-        val transparency = sharedPrefs.getFloat(SLIDER_TRANSPARENCY, 0.4f)
-        sideLineView.alpha = transparency
-        sideLineView.translationX = 0f
+            val transparency = sharedPrefs.getFloat(SLIDER_TRANSPARENCY, 0.4f)
+            view.alpha = transparency
+            view.translationX = 0f
 
-        sideLineView.setSystemGestureExclusionRects(
-            listOf(Rect(0, 0, getSliderWidth(), getSliderLength()))
-        )
+            view.setSystemGestureExclusionRects(
+                listOf(Rect(0, 0, layoutParams.width, layoutParams.height))
+            )
 
-        updateSidelinePosition()
+            updateSidelinePosition()
 
-        isShowingSideline = true
-        handler.post {
             runCatching {
-                windowManager.addView(sideLineView, layoutParams)
+                windowManager.addView(view, layoutParams)
+                isShowingSideline = true
                 restoreSidelineVisualState(scheduleAutoHide = true)
             }.onFailure { e ->
                 logger.e("failed to add sideline view: ", e)
                 isShowingSideline = false
-                runCatching { windowManager.removeViewImmediate(sideLineView) }
+                runCatching { windowManager.removeViewImmediate(view) }
+            }
+        }
+    }
+
+    private fun updateSidelinePillLayout() {
+        if (!::sideLinePill.isInitialized) return
+        // Landscape: sit closer to the screen edge (less accidental reach-away while gaming).
+        val edgeMargin = if (isPortrait) dp(3) else dp(1)
+        val verticalMargin = if (isPortrait) dp(8) else dp(4)
+        val pillGravity = (if (sidelinePositionX > 0) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
+        sideLinePill.layoutParams = FrameLayout.LayoutParams(
+            getPillWidth(),
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            pillGravity,
+        ).apply {
+            if (sidelinePositionX > 0) {
+                setMargins(0, verticalMargin, edgeMargin, verticalMargin)
+            } else {
+                setMargins(edgeMargin, verticalMargin, 0, verticalMargin)
             }
         }
     }
 
     private fun updateSidelinePosition() {
-        sidelinePositionX = sharedPrefs.getInt(SIDELINE_POSITION_X, 1)
+        sidelinePositionX = if (sharedPrefs.getInt(SIDELINE_POSITION_X, 1) >= 0) 1 else -1
         sidelinePositionY =
             if (isPortrait)
                 sharedPrefs.getInt(SIDELINE_POSITION_Y_PORTRAIT, -screenHeight / 6)
@@ -448,21 +484,25 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 sharedPrefs.getInt(SIDELINE_POSITION_Y_LANDSCAPE, -screenHeight / 6)
 
         layoutParams.apply {
-            x = sidelinePositionX * (screenWidth / 2 - offset)
+            // Edge gravity + x=0: the window's outer edge sits flush with the screen
+            // edge for any configured width (no center-offset math to drift).
+            gravity =
+                (if (sidelinePositionX >= 0) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
+            x = 0
             y = constrainY(sidelinePositionY)
-            logger.d("updateSidelinePosition: ($x,$y)")
 
             if (isPortrait) {
                 layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 flags = (flags and LayoutParams.FLAG_LAYOUT_IN_SCREEN.inv()) or
                     LayoutParams.FLAG_LAYOUT_NO_LIMITS
             } else {
-                // avoid going into navbar in landscape
                 layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 flags = (flags and LayoutParams.FLAG_LAYOUT_NO_LIMITS.inv()) or
                     LayoutParams.FLAG_LAYOUT_IN_SCREEN
             }
         }
+
+        updateSidelinePillLayout()
 
         if (isShowingSideline) {
             updateViewLayout()
@@ -470,7 +510,8 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     private fun updateViewLayout() {
-        handler.post {
+        runOnMain {
+            if (!isShowingSideline) return@runOnMain
             runCatching {
                 windowManager.updateViewLayout(sideLineView, layoutParams)
             }.onFailure { e ->
@@ -480,24 +521,31 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     private fun removeView() {
-        logger.d("removeView")
-        handler.removeCallbacks(hideSidelineRunnable)
-        sideLineView.animate().cancel()
-
-        if (isShowingSideline) {
-            isShowingSideline = false
-            handler.post {
+        runOnMain {
+            logger.d("removeView")
+            handler.removeCallbacks(hideSidelineRunnable)
+            if (isShowingSideline) {
+                sideLineView.animate().cancel()
+                isShowingSideline = false
                 runCatching {
                     windowManager.removeViewImmediate(sideLineView)
                 }.onFailure { e ->
                     logger.e("failed to remove sideline view: ${e.message}")
                 }
+                sideLineView.translationX = 0f
             }
-        }
 
-        sidebarView?.removeView() ?: logger.d("sidebarView is null")
-        isShowingSidebar = false
-        sideLineView.translationX = 0f
+            sidebarView?.removeView()
+            isShowingSidebar = false
+        }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            handler.post(block)
+        }
     }
 
     private fun handleGameSpaceAction(intent: Intent?) {
@@ -540,12 +588,11 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     private fun animateHideSideline() {
         logger.d("animateHideSideline")
-        // Sidebar panel is open: move the handle offscreen but keep state recoverable.
         handler.removeCallbacks(hideSidelineRunnable)
         sideLineView.animate().cancel()
         sideLineView.animate()
             .translationX(sidelinePositionX * 1.0f * getSliderWidth())
-            .setDuration(300)
+            .setDuration(250)
             .start()
     }
 
@@ -586,10 +633,9 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         if (!(masterEnabled || autoEnabled) || !isShowingSideline || isShowingSidebar) return
 
         logger.d("hideSidelineForInactivity")
-        // Dim only; never make it fully invisible or users lose the handle.
         val transparency = sharedPrefs.getFloat(SLIDER_TRANSPARENCY, 0.4f)
         val inactiveAlpha = (transparency * 0.35f)
-            .coerceIn(0.08f, 0.45f)
+            .coerceIn(0.10f, 0.45f)
             .coerceAtMost(transparency)
         sideLineView.animate().cancel()
         sideLineView.animate()

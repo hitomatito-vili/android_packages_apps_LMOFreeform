@@ -1,5 +1,6 @@
 package com.libremobileos.sidebar.service
 
+import android.os.IBinder
 import android.os.ServiceManager
 import com.libremobileos.freeform.ILMOFreeformUIService
 import com.libremobileos.sidebar.utils.Logger
@@ -13,11 +14,35 @@ object FreeformWindowsClient {
     private const val SERVICE_NAME = "lmo_freeform"
     private val logger = Logger(TAG)
 
-    private fun service(): ILMOFreeformUIService? = runCatching {
-        ILMOFreeformUIService.Stub.asInterface(ServiceManager.getService(SERVICE_NAME))
-    }.onFailure {
-        logger.e("failed to get $SERVICE_NAME", it)
-    }.getOrNull()
+    @Volatile
+    private var cachedService: ILMOFreeformUIService? = null
+    private val lock = Any()
+
+    private val deathRecipient = IBinder.DeathRecipient {
+        synchronized(lock) {
+            cachedService = null
+        }
+    }
+
+    private fun service(): ILMOFreeformUIService? {
+        cachedService?.let { existing ->
+            if (existing.asBinder().isBinderAlive) return existing
+        }
+        return synchronized(lock) {
+            cachedService?.let { existing ->
+                if (existing.asBinder().isBinderAlive) return@synchronized existing
+            }
+            runCatching {
+                val binder = ServiceManager.getService(SERVICE_NAME) ?: return@runCatching null
+                runCatching { binder.linkToDeath(deathRecipient, 0) }
+                ILMOFreeformUIService.Stub.asInterface(binder).also {
+                    cachedService = it
+                }
+            }.onFailure {
+                logger.e("failed to get $SERVICE_NAME", it)
+            }.getOrNull()
+        }
+    }
 
     fun getOpenWindowIds(): List<String> = runCatching {
         service()?.getFreeformIds() ?: emptyList()

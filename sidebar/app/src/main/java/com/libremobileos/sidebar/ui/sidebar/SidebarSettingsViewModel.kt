@@ -30,11 +30,12 @@ import com.libremobileos.sidebar.utils.isResizeableActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.Collator
-import java.util.Collections
 
 /**
  * @author KindBrave
@@ -43,11 +44,7 @@ import java.util.Collections
 class SidebarSettingsViewModel(private val application: Application) : AndroidViewModel(application) {
     private val logger = Logger("SidebarSettingsViewModel")
     private val repository = DatabaseRepository(application)
-    private val allAppList = ArrayList<SidebarAppInfo>()
-    val appListFlow: StateFlow<List<SidebarAppInfo>>
-        get() = _appList.asStateFlow()
-    private val _appList = MutableStateFlow<List<SidebarAppInfo>>(emptyList())
-    private val appComparator = AppComparator()
+    private val rawAppList = MutableStateFlow<List<SidebarAppInfo>>(emptyList())
     private var initJob: Job? = null
 
     val isEnabled = UserHandle.myUserId() == 0
@@ -55,6 +52,17 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
     private lateinit var launcherApps: LauncherApps
     private lateinit var userManager: UserManager
     private lateinit var sp: SharedPreferences
+
+    val appListFlow: StateFlow<List<SidebarAppInfo>> = combine(
+        rawAppList,
+        repository.getAllSidebarAppsByFlow(),
+    ) { installed, pinnedEntities ->
+        val pinnedList = pinnedEntities.orEmpty()
+        installed.map { item ->
+            val isPinned = pinnedList.contains(item.packageName, item.activityName, item.userId)
+            if (item.isSidebarApp == isPinned) item else item.copy(isSidebarApp = isPinned)
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val userProfileReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -79,7 +87,7 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
                     addAction(ACTION_PROFILE_UNAVAILABLE)
                 },
                 null,
-                null
+                null,
             )
         }
     }
@@ -87,7 +95,7 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
     override fun onCleared() {
         logger.d("onCleared")
         if (!isEnabled) return
-        appContext.unregisterReceiver(userProfileReceiver)
+        runCatching { appContext.unregisterReceiver(userProfileReceiver) }
     }
 
     fun getSidebarEnabled(): Boolean =
@@ -129,13 +137,13 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
     fun getFreeformControlMode(): String =
         Settings.System.getString(
             appContext.contentResolver,
-            FREEFORM_CONTROL_MODE
+            FREEFORM_CONTROL_MODE,
         )?.let {
             when {
                 it.equals(FREEFORM_BUTTON_MODE, ignoreCase = true) ||
-                        it == LEGACY_BUTTON_MODE -> FREEFORM_BUTTON_MODE
+                    it == LEGACY_BUTTON_MODE -> FREEFORM_BUTTON_MODE
                 it.equals(FREEFORM_GESTURE_MODE, ignoreCase = true) ||
-                        it == LEGACY_GESTURE_MODE -> FREEFORM_GESTURE_MODE
+                    it == LEGACY_GESTURE_MODE -> FREEFORM_GESTURE_MODE
                 else -> FREEFORM_GESTURE_MODE
             }
         } ?: FREEFORM_GESTURE_MODE
@@ -144,7 +152,7 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
         Settings.System.putString(
             appContext.contentResolver,
             FREEFORM_CONTROL_MODE,
-            mode
+            mode,
         )
     }
 
@@ -152,39 +160,38 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
         initJob?.cancel()
         initJob = viewModelScope.launch(Dispatchers.IO) {
             val loaded = ArrayList<SidebarAppInfo>()
+            val initialPinned = repository.getAllSidebarWithoutLiveData().orEmpty()
             userManager.getSidebarFilteredUsers().forEach { userInfo ->
-                logger.d("initAllAppList for user $userInfo")
                 val list = launcherApps.getActivityList(null, userInfo.userHandle)
-                val sidebarAppList = repository.getAllSidebarWithoutLiveData()
-
                 list.forEach { info ->
                     val component = info.componentName
-                    if (!application.isResizeableActivity(component)) {
-                        logger.d("activity not resizeable, skipped $component")
+                    if (!application.isResizeableActivity(component, userInfo.userId)) {
                         return@forEach
                     }
                     loaded.add(
                         SidebarAppInfo(
-                            "${info.label}${userInfo.suffix}",
-                            info.getBadgedIcon(0),
-                            component.packageName,
-                            component.className,
-                            userInfo.userId,
-                            sidebarAppList?.contains(
+                            label = "${info.label}${userInfo.suffix}",
+                            packageName = component.packageName,
+                            activityName = component.className,
+                            userId = userInfo.userId,
+                            isSidebarApp = initialPinned.contains(
                                 component.packageName,
                                 component.className,
-                                userInfo.userId
-                            ) ?: false
+                                userInfo.userId,
+                            ),
                         )
                     )
                 }
             }
-
-            Collections.sort(loaded, appComparator)
-            allAppList.clear()
-            allAppList.addAll(loaded)
-            _appList.value = loaded.toList()
-            logger.d("emitted allAppList: ${loaded.size} items")
+            val collator = Collator.getInstance()
+            loaded.sortWith { a, b ->
+                when {
+                    a.isSidebarApp != b.isSidebarApp -> if (a.isSidebarApp) -1 else 1
+                    else -> collator.compare(a.label, b.label)
+                }
+            }
+            rawAppList.value = loaded
+            logger.d("emitted rawAppList: ${loaded.size} items")
         }
     }
 
@@ -200,17 +207,6 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
                 SidebarSettingsViewModel(
                     this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]!!
                 )
-            }
-        }
-    }
-
-    private inner class AppComparator : Comparator<SidebarAppInfo> {
-        override fun compare(p0: SidebarAppInfo, p1: SidebarAppInfo): Int {
-            return when {
-                // put checked items first
-                p0.isSidebarApp && !p1.isSidebarApp -> -1
-                p1.isSidebarApp && !p0.isSidebarApp -> 1
-                else -> Collator.getInstance().compare(p0.label, p1.label)
             }
         }
     }

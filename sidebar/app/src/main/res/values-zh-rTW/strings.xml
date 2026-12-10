@@ -11,7 +11,6 @@
     <string name="sidebar_customization_title">側邊欄自訂</string>
     <string name="sidebar_section_slider">滑動把手設定</string>
     <string name="sidebar_section_layout">版面配置設定</string>
-    <string name="sidebar_section_visual">視覺效果</string>
     <string name="sidebar_section_miscellaneous">其他</string>
     <string name="sidebar_transparency_value">滑動把手透明度：%1$.2f</string>
     <string name="sidebar_length_value">滑動把手長度：%1$d</string>
@@ -29,7 +28,6 @@
     <string name="sidebar_corner_radius_value">圓角半徑：%1$d dp</string>
     <string name="sidebar_bg_transparency_value">背景透明度：%1$.2f</string>
     <string name="sidebar_reset_defaults">重設為預設設定</string>
-    <string name="sidebar_drop_shadow_title">陰影</string>
     <string name="sidebar_tap_to_open_title">輕觸以開啟側邊欄</string>
     <string name="sidebar_tap_to_open_summary">輕觸滑動把手時開啟側邊欄</string>
     <string name="sidebar_swipe_to_open_title">滑動以開啟側邊欄</string>

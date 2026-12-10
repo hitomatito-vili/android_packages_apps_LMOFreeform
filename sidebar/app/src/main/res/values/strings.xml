@@ -42,11 +42,13 @@
 
     <!-- Sidebar customization -->
     <string name="sidebar_customization_title">Sidebar customization</string>
+    <string name="sidebar_preview">Preview</string>
+    <string name="sidebar_empty_search">No matching apps</string>
+    <string name="sidebar_pinned_badge">Pinned</string>
 
     <!-- Sections -->
     <string name="sidebar_section_slider">Slider settings</string>
     <string name="sidebar_section_layout">Layout settings</string>
-    <string name="sidebar_section_visual">Visual effects</string>
     <string name="sidebar_section_miscellaneous">Miscellaneous</string>
 
     <!-- Slider settings -->
@@ -70,7 +72,6 @@
     <string name="sidebar_reset_defaults">Reset to defaults</string>
 
     <!-- Visual effects -->
-    <string name="sidebar_drop_shadow_title">Drop shadow</string>
 
     <!-- Miscellaneous -->
     <string name="sidebar_tap_to_open_title">Open drawer on tap</string>

@@ -2,43 +2,64 @@
  * SPDX-FileCopyrightText: DerpFest AOSP
  * SPDX-License-Identifier: Apache-2.0
  */
- 
+
 package com.libremobileos.sidebar.utils
 
 import android.app.ActivityManager
+import android.app.ActivityTaskManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.view.Display
 
 /**
- * Utility class to detect the currently running foreground app.
+ * Utility class to detect the currently running foreground app on the default display.
  */
 object ForegroundAppDetector {
     private const val TAG = "ForegroundAppDetector"
     private val logger = Logger(TAG)
+    private val lock = Any()
     private var lastKnownPackage = ""
     private var lastUpdateTime = 0L
-    private const val CACHE_TIMEOUT = 500L // 500ms cache timeout
-    
+    private const val CACHE_TIMEOUT = 250L
+
     /**
-     * Get the package name of the currently running foreground app.
+     * Get the package name of the currently running foreground app on the default display.
      */
     fun getForegroundPackageName(context: Context): String {
         val currentTime = System.currentTimeMillis()
-        if (currentTime - lastUpdateTime < CACHE_TIMEOUT && lastKnownPackage.isNotEmpty()) {
-            return lastKnownPackage
+        synchronized(lock) {
+            if (currentTime - lastUpdateTime < CACHE_TIMEOUT && lastKnownPackage.isNotEmpty()) {
+                return lastKnownPackage
+            }
         }
 
-        val pkg = tryUsageStats(context) ?: tryGetRunningTasks(context)
-        
-        if (!pkg.isNullOrEmpty()) {
-            lastKnownPackage = pkg
-            lastUpdateTime = currentTime
-            return pkg
+        val pkg = tryActivityTaskManager() ?: tryUsageStats(context) ?: tryGetRunningTasks(context)
+
+        synchronized(lock) {
+            if (!pkg.isNullOrEmpty()) {
+                lastKnownPackage = pkg
+                lastUpdateTime = currentTime
+                return pkg
+            }
+            return lastKnownPackage
         }
-        
-        return lastKnownPackage
+    }
+
+    private fun tryActivityTaskManager(): String? {
+        return try {
+            val tasks = ActivityTaskManager.getService().getTasks(
+                1,
+                /* filterOnlyVisibleRecents = */ false,
+                /* keepIntentExtra = */ false,
+                Display.DEFAULT_DISPLAY,
+            )
+            tasks?.firstOrNull()?.topActivity?.packageName
+        } catch (e: Exception) {
+            logger.w("ActivityTaskManager.getTasks failed: ${e.message}")
+            null
+        }
     }
 
     private fun tryGetRunningTasks(context: Context): String? {
@@ -49,7 +70,6 @@ object ForegroundAppDetector {
                 val tasks = activityManager.getRunningTasks(1)
                 tasks.firstOrNull()?.topActivity?.packageName
             } else {
-                logger.w("GET_TASKS permission not granted")
                 null
             }
         } catch (e: Exception) {
@@ -78,10 +98,7 @@ object ForegroundAppDetector {
                     lastPackage = event.packageName
                 }
             }
-            if (!lastPackage.isNullOrEmpty()) return lastPackage
-
-            val stats = usageStatsManager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, begin, end)
-            stats?.maxByOrNull { it.lastTimeUsed }?.packageName
+            lastPackage
         } catch (e: Exception) {
             logger.e("Error getting usage stats", e)
             null

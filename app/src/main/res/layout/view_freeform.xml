@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  HyperOS/MIUI-style floating window: the drag strip (top, 20dp) and the bottom
+  bar (28dp: left resize grip, center handle pill, right resize grip) occupy
+  their own layout space OUTSIDE the app content, so the message field and the
+  IME keyboard are never covered by window controls. Tapping the top handle
+  toggles the centered action capsule (temporary overlay).
+-->
 <androidx.cardview.widget.CardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -12,153 +19,168 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
 
-        <androidx.constraintlayout.widget.ConstraintLayout
+        <!-- Top drag strip with centered handle pill (20dp, own layout space). -->
+        <FrameLayout
             android:id="@+id/topBarView"
             android:layout_width="0dp"
-            android:layout_height="@dimen/top_bar_height"
-            android:background="@drawable/color_background"
-            android:paddingStart="8dp"
-            android:paddingEnd="4dp"
+            android:layout_height="20dp"
             android:tag="topBarView"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent">
 
-            <ImageView
-                android:id="@+id/appIcon"
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:contentDescription="@string/freeform_app_icon"
-                android:scaleType="fitCenter"
-                android:tag="appIcon"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toTopOf="parent" />
+            <FrameLayout
+                android:id="@+id/dragStrip"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:tag="dragStripView">
 
-            <TextView
-                android:id="@+id/packageName"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_marginEnd="8dp"
-                android:ellipsize="end"
-                android:fontFamily="sans-serif-medium"
-                android:gravity="center_vertical"
-                android:maxLines="1"
-                android:tag="packageName"
-                android:textColor="@color/color_text"
-                android:textSize="13sp"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toStartOf="@id/arrowBack"
-                app:layout_constraintStart_toEndOf="@id/appIcon"
-                app:layout_constraintTop_toTopOf="parent" />
-
-            <ImageView
-                android:id="@+id/arrowBack"
-                android:layout_width="@dimen/window_action_size"
-                android:layout_height="@dimen/window_action_size"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:clickable="true"
-                android:contentDescription="@string/freeform_action_back"
-                android:focusable="false"
-                android:padding="@dimen/window_action_padding"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_arrow_back"
-                android:tag="arrowBack"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toStartOf="@id/minimizeView"
-                app:layout_constraintTop_toTopOf="parent" />
-
-            <ImageView
-                android:id="@+id/minimizeView"
-                android:layout_width="@dimen/window_action_size"
-                android:layout_height="@dimen/window_action_size"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:clickable="true"
-                android:contentDescription="@string/freeform_action_minimize"
-                android:focusable="false"
-                android:padding="@dimen/window_action_padding"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_minimize"
-                android:tag="minimizeView"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toStartOf="@id/maximizeView"
-                app:layout_constraintTop_toTopOf="parent" />
-
-            <ImageView
-                android:id="@+id/maximizeView"
-                android:layout_width="@dimen/window_action_size"
-                android:layout_height="@dimen/window_action_size"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:clickable="true"
-                android:contentDescription="@string/freeform_action_maximize"
-                android:focusable="false"
-                android:padding="@dimen/window_action_padding"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_maximize"
-                android:tag="maximizeView"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toStartOf="@id/closeView"
-                app:layout_constraintTop_toTopOf="parent" />
-
-            <ImageView
-                android:id="@+id/closeView"
-                android:layout_width="@dimen/window_action_size"
-                android:layout_height="@dimen/window_action_size"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:clickable="true"
-                android:contentDescription="@string/freeform_action_close"
-                android:focusable="false"
-                android:padding="@dimen/window_action_padding"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_close"
-                android:tag="closeView"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintTop_toTopOf="parent" />
-        </androidx.constraintlayout.widget.ConstraintLayout>
+                <View
+                    android:layout_width="48dp"
+                    android:layout_height="5dp"
+                    android:layout_gravity="top|center_horizontal"
+                    android:layout_marginTop="5dp"
+                    android:background="@drawable/bg_handle_pill" />
+            </FrameLayout>
+        </FrameLayout>
 
         <FrameLayout
             android:id="@+id/freeform_root"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
             android:tag="freeform_root"
-            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintBottom_toTopOf="@+id/bottomBarView"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/topBarView" />
 
-        <FrameLayout
-            android:id="@+id/veilView"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="@color/color_surface"
-            android:tag="veilView"
-            android:visibility="gone"
+        <!-- Bottom bar (28dp, own layout space): resize grips + center handle pill. -->
+        <LinearLayout
+            android:id="@+id/bottomBarView"
+            android:layout_width="0dp"
+            android:layout_height="28dp"
+            android:orientation="horizontal"
+            android:tag="bottomBarView"
             app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <LinearLayout
+                android:id="@+id/leftScale"
+                android:layout_width="44dp"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:tag="leftScaleView">
+
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="@null"
+                    android:scaleX="-1"
+                    android:src="@drawable/ic_resize_corner" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/bottomHandle"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:tag="bottomHandleView">
+
+                <View
+                    android:layout_width="48dp"
+                    android:layout_height="5dp"
+                    android:background="@drawable/bg_handle_pill" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/rightScale"
+                android:layout_width="44dp"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:tag="rightScaleView">
+
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_resize_corner" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Action capsule (temporary overlay below the top strip). -->
+        <LinearLayout
+            android:id="@+id/overflowMenu"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:background="@drawable/bg_window_capsule"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:padding="4dp"
+            android:tag="overflowMenu"
+            android:visibility="gone"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/topBarView">
 
             <ImageView
-                android:id="@+id/veilAppIcon"
-                android:layout_width="56dp"
-                android:layout_height="56dp"
-                android:layout_gravity="center"
-                android:alpha="0.85"
-                android:contentDescription="@null"
-                android:tag="veilAppIcon" />
-        </FrameLayout>
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/freeform_action_back"
+                android:focusable="false"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_arrow_back"
+                android:tag="capsuleBackView" />
+
+            <ImageView
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/freeform_action_minimize"
+                android:focusable="false"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_minimize"
+                android:tag="capsuleMinimizeView" />
+
+            <ImageView
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/freeform_action_maximize"
+                android:focusable="false"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_maximize"
+                android:tag="capsuleMaximizeView" />
+
+            <ImageView
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/freeform_action_close"
+                android:focusable="false"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_close"
+                android:tag="capsuleCloseView" />
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/minimized_icon_container"
             android:layout_width="@dimen/minimized_container_width"
             android:layout_height="@dimen/minimized_container_height"
-            android:background="@drawable/minimized_icon_bg"
-            android:gravity="center_vertical"
+            android:background="@android:color/transparent"
+            android:gravity="center"
             android:orientation="horizontal"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
             android:tag="minimizedIconContainer"
             android:visibility="gone"
             app:layout_constraintBottom_toBottomOf="parent"
@@ -167,61 +189,14 @@
             app:layout_constraintTop_toTopOf="parent">
 
             <ImageView
-                android:layout_width="16dp"
-                android:layout_height="16dp"
-                android:contentDescription="@null"
-                android:src="@drawable/chevron_left"
-                android:tint="@color/color_minimized_foreground" />
-
-            <ImageView
                 android:id="@+id/minimized_icon_image"
                 android:layout_width="0dp"
                 android:layout_height="@dimen/minimized_icon_size"
-                android:layout_marginStart="4dp"
                 android:layout_weight="1"
                 android:contentDescription="@string/freeform_app_icon"
                 android:scaleType="fitCenter"
                 android:tag="minimizedIconImage" />
         </LinearLayout>
-
-        <ImageView
-            android:id="@+id/leftScale"
-            android:layout_width="@dimen/resize_handle_size"
-            android:layout_height="@dimen/resize_handle_size"
-            android:contentDescription="@null"
-            android:padding="6dp"
-            android:scaleX="-1"
-            android:src="@drawable/ic_resize_corner"
-            android:tag="leftScaleView"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintStart_toStartOf="parent" />
-
-        <ImageView
-            android:id="@+id/rightScale"
-            android:layout_width="@dimen/resize_handle_size"
-            android:layout_height="@dimen/resize_handle_size"
-            android:contentDescription="@null"
-            android:padding="6dp"
-            android:src="@drawable/ic_resize_corner"
-            android:tag="rightScaleView"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent" />
-
-        <ImageView
-            android:id="@+id/bottomScale"
-            android:layout_width="48dp"
-            android:layout_height="@dimen/resize_handle_size"
-            android:contentDescription="@null"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_resize_bottom"
-            android:tag="bottomScaleView"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent" />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
 </androidx.cardview.widget.CardView>

@@ -1,14 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <dimen name="top_bar_height">36dp</dimen>
-    <dimen name="resize_handle_size">32dp</dimen>
-    <dimen name="window_action_size">36dp</dimen>
-    <dimen name="window_action_padding">8dp</dimen>
+    <dimen name="window_action_size">40dp</dimen>
+    <dimen name="window_action_padding">9dp</dimen>
     <dimen name="window_corner_radius">20dp</dimen>
 
     <dimen name="minimized_icon_size">56dp</dimen>
-    <!-- paddingStart (8dp) + arrow (16dp) + icon (56dp) + paddingEnd (8dp) -->
-    <dimen name="minimized_container_width">88dp</dimen>
-    <!-- icon (56dp) + vertical padding (2*8dp) -->
-    <dimen name="minimized_container_height">72dp</dimen>
+    <!-- Minimized bubble is the bare 56dp app icon, half-hidden at the screen edge -->
+    <dimen name="minimized_container_width">56dp</dimen>
+    <dimen name="minimized_container_height">56dp</dimen>
 </resources>

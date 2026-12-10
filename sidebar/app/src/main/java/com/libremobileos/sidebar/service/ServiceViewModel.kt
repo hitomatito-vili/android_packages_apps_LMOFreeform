@@ -19,6 +19,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
 import android.os.HandlerExecutor
+import android.os.Looper
 import android.os.UserHandle
 import android.os.UserManager
 import android.provider.Settings
@@ -31,11 +32,13 @@ import com.libremobileos.sidebar.bean.AppInfo
 import com.libremobileos.sidebar.room.DatabaseRepository
 import com.libremobileos.sidebar.room.SidebarAppsEntity
 import com.libremobileos.sidebar.ui.sidebar.SidebarSettingsActivity
+import com.libremobileos.sidebar.utils.AppIconCache
 import com.libremobileos.sidebar.utils.Logger
 import com.libremobileos.sidebar.utils.getBadgedIcon
 import com.libremobileos.sidebar.utils.getInfo
 import com.libremobileos.sidebar.utils.isResizeableActivity
 import com.libremobileos.sidebar.utils.isSidebarUserAllowed
+import com.libremobileos.sidebar.utils.packageManagerForUser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,7 +73,7 @@ data class RunningWindow(
  * @author KindBrave
  * @since 2023/8/25
  */
-class ServiceViewModel(private val application: Application): AndroidViewModel(application) {
+class ServiceViewModel(private val application: Application) : AndroidViewModel(application) {
     private val logger = Logger("ServiceViewModel")
 
     private val repository = DatabaseRepository(application)
@@ -80,19 +83,18 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
     private val _sidebarApps = MutableStateFlow(SidebarApps())
 
     private val predictedAppList = MutableStateFlow<List<AppInfo>>(emptyList())
-    // Bumped when a user profile becomes available/unavailable so the DB flow re-emits.
     private val profileGeneration = MutableStateFlow(0)
 
     val runningWindowsFlow: StateFlow<List<RunningWindow>>
         get() = _runningWindows.asStateFlow()
     private val _runningWindows = MutableStateFlow<List<RunningWindow>>(emptyList())
-    // One-shot window actions must survive the panel closing (which cancels viewModelScope children).
+
+    // One-shot window actions must survive the panel closing.
     private val actionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    // Cache icon/label per freeform id to avoid repeated PackageManager lookups during polling.
     private val runningWindowInfoCache = ConcurrentHashMap<String, AppInfo>()
 
-    // Polling interval for window list refresh, adjustable by the UI (collapsed = slower).
-    var pollingIntervalMs: Long = 2_000L
+    @Volatile
+    var pollingIntervalMs: Long = 1_500L
         private set
 
     private val appContext = application.applicationContext
@@ -102,7 +104,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
     private val sharedPrefs = appContext.getSharedPreferences(SidebarApplication.CONFIG, Context.MODE_PRIVATE)
 
     private var appPredictor: AppPredictor? = null
-    private val handlerExecutor = HandlerExecutor(Handler())
+    private val handlerExecutor = HandlerExecutor(Handler(Looper.getMainLooper()))
     private var callbacksRegistered = false
     private var showPredictedApps = sharedPrefs.getBoolean(KEY_SHOW_PREDICTED_APPS, true)
         set(value) {
@@ -118,29 +120,34 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
 
     val allAppActivity = AppInfo(
         "",
-        AppCompatResources.getDrawable(appContext, R.drawable.ic_all)!!,
+        AppCompatResources.getDrawable(appContext, R.drawable.ic_all),
         ALL_APP_PACKAGE,
         ALL_APP_ACTIVITY,
-        0
+        0,
     )
 
     private val launcherAppsCallback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
-            logger.d("onPackageRemoved: $packageName")
+            logger.d("onPackageRemoved: $packageName user=${user.identifier}")
+            AppIconCache.invalidate(packageName, user.identifier)
             (_sidebarApps.value.pinned + _sidebarApps.value.suggested)
                 .getInfo(packageName, user)?.let {
-                    repository.deleteSidebarApp(it.packageName, it.activityName, it.userId)
+                    viewModelScope.launch(Dispatchers.IO) {
+                        repository.deleteSidebarApp(it.packageName, it.activityName, it.userId)
+                    }
                 }
         }
 
         override fun onPackageAdded(packageName: String, user: UserHandle) {
-
+            AppIconCache.invalidate(packageName, user.identifier)
         }
 
         override fun onPackageChanged(packageName: String, user: UserHandle) {
-            logger.d("onPackageChanged: $packageName")
+            logger.d("onPackageChanged: $packageName user=${user.identifier}")
+            AppIconCache.invalidate(packageName, user.identifier)
             try {
-                val appInfo = application.packageManager.getApplicationInfo(packageName, 0)
+                val pm = application.packageManagerForUser(user.identifier)
+                val appInfo = pm.getApplicationInfo(packageName, 0)
                 if (!appInfo.enabled) {
                     onPackageRemoved(packageName, user)
                 }
@@ -154,15 +161,17 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         override fun onPackagesAvailable(
             packageNames: Array<out String>?,
             user: UserHandle?,
-            replacing: Boolean
+            replacing: Boolean,
         ) {
-            logger.d("onPackagesAvailable: ${packageNames.contentToString()}, $user")
+            packageNames?.forEach { pkg ->
+                AppIconCache.invalidate(pkg, user?.identifier ?: 0)
+            }
         }
 
         override fun onPackagesUnavailable(
             packageNames: Array<out String>?,
             user: UserHandle?,
-            replacing: Boolean
+            replacing: Boolean,
         ) {
             logger.d("onPackagesUnavailable: ${packageNames.contentToString()}, $user")
         }
@@ -172,30 +181,33 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         override fun onTargetsAvailable(targets: List<AppTarget>) {
             if (!showPredictedApps) return
             logger.d("appPredictionCallback targets: ${targets.size}")
-            predictedAppList.value = targets
-                .take(MAX_PREDICTED_APPS)
-                .mapNotNull { target ->
-                    runCatching {
-                        val info = application.packageManager.getApplicationInfo(target.packageName, PackageManager.GET_ACTIVITIES)
-                        val launchIntent = application.packageManager.getLaunchIntentForPackage(target.packageName)
-                        val component = launchIntent?.component ?: return@runCatching null
-                        val userId = target.user.identifier
-                        if (!application.isResizeableActivity(component)) {
-                            logger.d("appPredictionCallback: activity is not resizeable, skipped $target")
-                            null
-                        } else {
-                            AppInfo(
-                                info.loadLabel(application.packageManager).toString(),
-                                application.getBadgedIcon(info, target.user),
-                                info.packageName,
-                                component.className,
-                                userId
-                            )
-                        }
-                    }.onFailure { e ->
-                        logger.e("failed to add $target: ", e)
-                    }.getOrNull()
-                }
+            viewModelScope.launch(Dispatchers.IO) {
+                predictedAppList.value = targets
+                    .take(MAX_PREDICTED_APPS)
+                    .mapNotNull { target ->
+                        runCatching {
+                            val userId = target.user.identifier
+                            if (!userManager.isSidebarUserAllowed(userId)) return@runCatching null
+                            val pm = application.packageManagerForUser(userId)
+                            val info = pm.getApplicationInfo(target.packageName, PackageManager.GET_ACTIVITIES)
+                            val launchIntent = pm.getLaunchIntentForPackage(target.packageName)
+                            val component = launchIntent?.component ?: return@runCatching null
+                            if (!application.isResizeableActivity(component, userId)) {
+                                null
+                            } else {
+                                AppInfo(
+                                    info.loadLabel(pm).toString(),
+                                    application.getBadgedIcon(info, target.user),
+                                    info.packageName,
+                                    component.className,
+                                    userId,
+                                )
+                            }
+                        }.onFailure { e ->
+                            logger.e("failed to add $target: ", e)
+                        }.getOrNull()
+                    }
+            }
         }
     }
 
@@ -205,20 +217,15 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
             logger.d("userProfileReceiver received ${intent.action} $user")
             when (intent.action) {
                 ACTION_PROFILE_AVAILABLE, ACTION_PROFILE_UNAVAILABLE -> {
-                    // Re-run the DB/prediction combine; apps of unavailable users are filtered there.
                     profileGeneration.value++
                 }
             }
         }
     }
 
-    private val sharedPrefsListener = object : OnSharedPreferenceChangeListener {
-        override fun onSharedPreferenceChanged(prefs: SharedPreferences, key: String?) {
-            when (key) {
-                KEY_SHOW_PREDICTED_APPS -> {
-                    showPredictedApps = sharedPrefs.getBoolean(KEY_SHOW_PREDICTED_APPS, true)
-                }
-            }
+    private val sharedPrefsListener = OnSharedPreferenceChangeListener { _, key ->
+        if (key == KEY_SHOW_PREDICTED_APPS) {
+            showPredictedApps = sharedPrefs.getBoolean(KEY_SHOW_PREDICTED_APPS, true)
         }
     }
 
@@ -349,10 +356,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         return runCatching {
             val appInfo = runningWindowInfoCache.getOrPut(freeformId) {
                 val userHandle = UserHandle.of(userId)
-                val userContext = runCatching {
-                    application.createContextAsUser(userHandle, 0)
-                }.getOrDefault(application)
-                val pm = userContext.packageManager
+                val pm = application.packageManagerForUser(userId)
                 val info = pm.getActivityInfo(ComponentName(packageName, activityName), 0)
                 val appInfo = pm.getApplicationInfo(packageName, 0)
                 AppInfo(
@@ -378,6 +382,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
             logger.e("appPredictionManager is null!")
             return
         }
+        unregisterAppPredictionCallback()
         appPredictor = appPredictionManager.createAppPredictionSession(
             AppPredictionContext.Builder(appContext)
                 .setUiSurface("hotseat")
@@ -390,7 +395,11 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
     }
 
     private fun unregisterAppPredictionCallback() {
-        appPredictor?.unregisterPredictionUpdates(appPredictionCallback)
+        appPredictor?.let { predictor ->
+            runCatching { predictor.unregisterPredictionUpdates(appPredictionCallback) }
+            runCatching { predictor.destroy() }
+        }
+        appPredictor = null
     }
 
     private fun registerUserProfileReceiver() {
@@ -402,7 +411,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
                 addAction(ACTION_PROFILE_UNAVAILABLE)
             },
             null,
-            null
+            null,
         )
     }
 
@@ -425,33 +434,38 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
                         repository.deleteSidebarApp(entity.packageName, entity.activityName, entity.userId)
                     }.getOrNull()
                 }
-                // Suggested apps must not repeat anything already pinned.
-                val suggested = predictedApps.filter { predicted -> pinned.none { it == predicted } }
+                val suggested = predictedApps.filter { predicted ->
+                    pinned.none {
+                        it.packageName == predicted.packageName &&
+                            it.activityName == predicted.activityName &&
+                            it.userId == predicted.userId
+                    }
+                }
                 SidebarApps(pinned = pinned, suggested = suggested)
             }.collect { apps ->
-                logger.d("initSidebarAppList: pinned=${apps.pinned} suggested=${apps.suggested}")
                 _sidebarApps.value = apps
             }
         }
     }
 
     private fun SidebarAppsEntity.toAppInfo(): AppInfo {
-        if (!application.isResizeableActivity(packageName, activityName)) {
+        if (!application.isResizeableActivity(packageName, activityName, userId)) {
             throw Exception("activity is not resizeable")
         }
-        val info = application.packageManager.getApplicationInfo(
+        val pm = application.packageManagerForUser(userId)
+        val info = pm.getApplicationInfo(
             packageName,
-            PackageManager.GET_ACTIVITIES
+            PackageManager.GET_ACTIVITIES,
         )
         if (!info.enabled) {
             throw Exception("package is disabled.")
         }
         return AppInfo(
-            info.loadLabel(application.packageManager).toString(),
+            info.loadLabel(pm).toString(),
             application.getBadgedIcon(info, userId),
             packageName,
             activityName,
-            userId
+            userId,
         )
     }
 }
